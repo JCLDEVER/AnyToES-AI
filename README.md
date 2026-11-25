@@ -1,0 +1,138 @@
+# Traductor de videojuegos
+
+Traduce videojuegos y novelas visuales al español con un solo comando, usando una IA que
+corre en tu propia PC. Gratis, sin cuentas ni servicios de pago, y sin mandar el texto del
+juego a internet.
+
+```
+traducir "<carpeta del juego>"
+```
+
+## ¿Por qué?
+
+Muchos juegos, sobre todo novelas visuales independientes, nunca llegan al español.
+Traducirlos a mano lleva meses, y las herramientas automáticas suelen romper el juego:
+borran códigos, desarman el formato o dejan líneas que lo hacen crashear. Esta herramienta
+busca lo contrario: **traducir todo lo posible sin romper nada.**
+
+## Cómo funciona
+
+1. **Extraer**: saca el texto del juego a un formato común (JSON).
+2. **Proteger**: cambia los códigos del juego (`{i}`, `[nombre]`, `\n`, `%s`…) por marcas
+   que la IA no puede tocar.
+3. **Traducir**: la IA traduce por lotes, con contexto, un glosario de personajes (género,
+   tú/usted) y una memoria que evita repetir trabajo.
+4. **Revisar**: valida cada línea (marcas, largo, persona gramatical, restos de la IA).
+   Una línea que no pasa **nunca se inyecta**: queda en el idioma original y se marca
+   para revisar.
+5. **Inyectar**: devuelve el texto al juego, con respaldo previo.
+
+## Seguridad primero
+
+- El juego original nunca se toca: se trabaja sobre una copia.
+- Antes de cada cambio se guarda un respaldo.
+- Al final se verifica la copia con el propio motor del juego. Si aparece un error nuevo,
+  la traducción se deshace sola.
+- El texto dibujado en imágenes se reescribe en una copia aparte, con el mismo tamaño y
+  sin salirse de la figura original. Si el texto en español no cabe, la imagen se queda
+  como estaba.
+
+## Qué soporta
+
+| Motor | Estado |
+|---|---|
+| Ren'Py (6.18 a 8) | ✅ Textos, menús, nombres, texto en imágenes, preguntas que el jugador responde escribiendo, juegos que solo traen scripts compilados (`.rpyc`) |
+| KiriKiri / TyranoBuilder | 🔜 Próximo |
+| Unity (vía XUnity.AutoTranslator) | 🔜 Planeado |
+
+Además: **revisión manual en Excel**. Corriges ahí, guardas, y la próxima corrida aplica tus
+cambios, con la misma validación de seguridad.
+
+## Requisitos
+
+- Windows 10/11
+- [Python](https://www.python.org/downloads/) 3.9 o más nuevo
+- [Git](https://git-scm.com/downloads)
+- [Ollama](https://ollama.com) con el modelo `aya-expanse:8b` (5,7 GB; se recomienda una
+  GPU con 8 GB de VRAM)
+- [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) (opcional, para el
+  texto en imágenes; instalado en la ruta por defecto, `C:\Program Files\Tesseract-OCR`)
+
+## Instalación
+
+En una terminal, dentro de la carpeta donde quieras la herramienta:
+
+```
+git clone <url de este repositorio> TraductorJuegos
+cd TraductorJuegos
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+git clone https://github.com/CensoredUsername/unrpyc herramientas\unrpyc
+ollama pull aya-expanse:8b
+```
+
+`unrpyc` solo hace falta para juegos que no traen sus scripts `.rpy`.
+
+**Más velocidad (opcional):** para que Ollama traduzca 2 lotes a la vez (~1,9× más rápido;
+usa ~0,5 GB más de VRAM), en PowerShell:
+
+```
+[Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL','2','User')
+```
+
+Luego cierra Ollama (clic derecho en su ícono junto al reloj → Quit) y ábrelo de nuevo
+desde el menú Inicio.
+
+## Uso
+
+1. Abre Ollama.
+2. Corre:
+
+   ```
+   traducir "C:\ruta\al\juego"
+   ```
+
+3. La primera vez te pregunta el género del protagonista y de cada personaje (para que la
+   traducción concuerde).
+4. Al terminar, deja un acceso directo en el escritorio: **"<nombre del juego> (ES)"**.
+
+Si se corta a mitad de camino, vuelve a correr el mismo comando: retoma donde quedó.
+
+### Dónde queda todo
+
+La copia traducida queda en `trabajo\<carpeta del juego>`. Dentro:
+
+| Ruta | Qué es |
+|---|---|
+| `_traductor\textos.json` | Todos los textos, con su traducción |
+| `_traductor\glosario.json` | Personajes, géneros, trato y términos fijos. Edítalo y vuelve a correr: solo se retraducen las líneas afectadas |
+| `_traductor\revision.xlsx` | Revisión manual (ver abajo) |
+| `_traductor\imagenes_propuestas\_antes_despues.png` | Las imágenes traducidas, junto a las originales |
+| `game\tl\spanish\` | La traducción que usa el juego |
+| `_respaldos_traductor\` | Los 3 últimos respaldos |
+
+### Revisión manual
+
+Abre `_traductor\revision.xlsx`. Las filas en amarillo quedaron en el idioma original y las
+verdes son correcciones tuyas. Cambia la columna **Traducción**, guarda y vuelve a correr
+`traducir`. Tus correcciones nunca se reemplazan. Si una corrección borra o cambia un código
+del juego (`{i}`, `[nombre]`, `\n`…), se rechaza, y la consola te dice la fila y el motivo.
+
+### Deshacer
+
+- **Volver al juego en inglés:** borra `game\traductor_idioma.rpy` en la copia.
+- **Quitar una imagen traducida:** borra su archivo en `game\tl\spanish\`.
+- **Todo:** borra la copia en `trabajo\`. El juego original nunca se modificó.
+
+## Uso responsable
+
+Esta herramienta no incluye ni distribuye archivos de ningún juego. Úsala con juegos que
+tengas legalmente y respeta los términos de cada autor: muchos permiten traducciones de
+fans, pero no todos permiten redistribuir archivos modificados. Si vas a compartir una
+traducción, pide permiso al desarrollador.
+
+## Créditos
+
+- [unrpyc](https://github.com/CensoredUsername/unrpyc) para decompilar scripts de Ren'Py.
+- [Ollama](https://ollama.com) y el modelo [Aya Expanse](https://ollama.com/library/aya-expanse) de Cohere.
+- [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) para leer el texto de las imágenes.

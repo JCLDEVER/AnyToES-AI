@@ -1,0 +1,21 @@
+# Entorno de Python (se crea con: python -m venv .venv)
+.venv/
+__pycache__/
+*.pyc
+
+# Copias de trabajo de los juegos: archivos con derechos de sus autores
+trabajo/
+
+# Memoria de traducciones: contiene el texto de los juegos traducidos
+memoria.sqlite
+memoria.sqlite-journal
+
+# Herramientas externas (se descargan aparte; ver README)
+herramientas/
+
+# Archivos sueltos de pruebas
+textos*.json
+imagenes*.json
+imagenes_propuestas/
+*.xlsx
+~$*

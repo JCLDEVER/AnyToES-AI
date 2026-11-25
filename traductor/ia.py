@@ -1,0 +1,95 @@
+"""Cliente de IA. Por ahora: Ollama (local). Una API de pago se agrega como otra clase
+con el mismo método traducir_lote()."""
+import json
+import urllib.request
+
+SISTEMA = """Eres un traductor profesional de videojuegos y novelas visuales del {origen} al español latino neutro.
+Reglas:
+- Traduce con naturalidad, conservando el tono, la personalidad y las emociones de cada personaje.
+- Respeta la persona gramatical del original: si dice "you", traduce en segunda persona (tú); nunca lo cambies a "yo" ni a "él/ella".
+- Si un elemento trae "tipo": "nombre", es el nombre de un personaje que se ve en pantalla: tradúcelo breve (ej. "Boy" -> "Niño"); si es un nombre propio, déjalo igual.
+- Si un elemento trae "tipo": "imagen", es el texto de un botón o título dibujado en una imagen: tradúcelo lo más breve posible (ej. "Load Game" -> "Cargar Partida", "Settings" -> "Ajustes").
+- Las marcas como ⟦0⟧, ⟦1⟧ son códigos del juego: cópialas EXACTAMENTE, todas, en el mismo orden, sin traducirlas ni quitarlas.
+  Si encierran palabras (énfasis), encierra las palabras equivalentes en español. Ejemplo:
+  "Oh, I ⟦0⟧do⟦1⟧ know." -> "Oh, ⟦0⟧claro⟦1⟧ que lo sé."
+- No agregues explicaciones, notas ni comillas extra.
+- Devuelve solo el JSON pedido."""
+
+
+class Ollama:
+    def __init__(self, modelo="aya-expanse:8b", url="http://127.0.0.1:11434", origen="inglés"):
+        self.modelo = modelo
+        self.url = url.rstrip("/")
+        self.origen = origen
+
+    def comprobar(self):
+        """None si Ollama responde y tiene el modelo; si no, el motivo."""
+        try:
+            with urllib.request.urlopen(self.url + "/api/tags", timeout=10) as r:
+                modelos = [m["name"] for m in json.loads(r.read().decode("utf-8"))["models"]]
+        except Exception as err:
+            return "Ollama no responde en %s (%s). Ábrelo y vuelve a intentar." % (self.url, err)
+        if not any(m == self.modelo or m.split(":")[0] == self.modelo for m in modelos):
+            return "Ollama no tiene el modelo %s. Instálalo con: ollama pull %s" % (self.modelo, self.modelo)
+        return None
+
+    def _chat(self, mensajes, esquema, semilla=1):
+        cuerpo = json.dumps({
+            "model": self.modelo,
+            "messages": mensajes,
+            "stream": False,
+            "format": esquema,
+            # num_ctx 4096: un lote de 24 usa ~1500 tokens; menos memoria = más rápido.
+            # keep_alive: el modelo queda cargado entre lotes y pasos (recargarlo cuesta ~7 s).
+            "options": {"temperature": 0.2, "seed": semilla, "num_ctx": 4096},
+            "keep_alive": "30m",
+        }).encode("utf-8")
+        req = urllib.request.Request(self.url + "/api/chat", data=cuerpo,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=600) as r:
+            datos = json.loads(r.read().decode("utf-8"))
+        # Métricas de Ollama (para medir velocidad): tokens y nanosegundos.
+        self.ultimo = {k: datos.get(k, 0) for k in ("load_duration", "prompt_eval_count",
+                       "prompt_eval_duration", "eval_count", "eval_duration", "total_duration")}
+        return datos["message"]["content"]
+
+    def traducir_lote(self, lineas, glosario_txt, contexto=None, semilla=1):
+        """lineas: lista de dicts {id, quien, texto, max?}. Devuelve {id: traduccion}."""
+        ids = [l["id"] for l in lineas]
+        # Respuesta compacta {"0": "...", "1": "..."}: escribir es lo que cuesta tiempo y el
+        # envoltorio [{"id":..,"es":..}] gastaba ~1/3 de los tokens. El esquema exige cada id.
+        esquema = {
+            "type": "object",
+            "properties": {i: {"type": "string"} for i in ids},
+            "required": ids,
+        }
+        partes = []
+        if glosario_txt:
+            partes.append("Glosario:\n" + glosario_txt)
+        if contexto:
+            partes.append("Contexto (líneas anteriores, NO las traduzcas):\n" + "\n".join(contexto))
+        entrada = []
+        # Entrada con la MISMA forma que la salida ({"id": "texto"}); los datos de cada línea
+        # van aparte en texto plano (si van dentro del JSON, la IA los copia en la respuesta).
+        datos_l = []
+        for l in lineas:
+            d = []
+            if l.get("quien"):
+                d.append("habla %s" % l["quien"])
+            if l.get("tipo") in ("nombre", "imagen"):
+                d.append("\"tipo\": \"%s\"" % l["tipo"])
+            if l.get("max"):
+                d.append("máximo %d caracteres" % l["max"])
+            if l.get("nota"):
+                d.append(l["nota"])
+            if d:
+                datos_l.append("%s: %s" % (l["id"], "; ".join(d)))
+        if datos_l:
+            partes.append("Datos de cada línea (no los incluyas en la respuesta):\n" + "\n".join(datos_l))
+        textos = {l["id"]: l["texto"] for l in lineas}
+        partes.append("Textos a traducir:\n" + json.dumps(textos, ensure_ascii=False, indent=1)
+                      + "\n\nResponde el mismo objeto con cada id y SOLO su traducción al español.")
+        mensajes = [{"role": "system", "content": SISTEMA.format(origen=self.origen)},
+                    {"role": "user", "content": "\n\n".join(partes)}]
+        respuesta = json.loads(self._chat(mensajes, esquema, semilla))
+        return {i: t for i, t in respuesta.items() if i in ids and isinstance(t, str)}

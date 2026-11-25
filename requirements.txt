@@ -1,0 +1,5 @@
+numpy>=2.0
+pillow>=11.0
+openpyxl>=3.1
+fonttools>=4.0
+corrupy>=0.1.1
