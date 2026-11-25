@@ -45,8 +45,14 @@ busca lo contrario: **traducir todo lo posible sin romper nada.**
 | KiriKiri / TyranoBuilder | 🔜 Próximo |
 | Unity (vía XUnity.AutoTranslator) | 🔜 Planeado |
 
-Además: **revisión manual en Excel**. Corriges ahí, guardas, y la próxima corrida aplica tus
-cambios, con la misma validación de seguridad.
+Además:
+
+- **Revisión manual en Excel.** Corriges ahí, guardas, y la próxima corrida aplica tus
+  cambios, con la misma validación de seguridad.
+- **Fuentes sin ñ ni acentos.** Si una fuente del juego no tiene alguna letra del español,
+  solo esa letra se dibuja con otra fuente; el resto conserva la original.
+- **Juegos actualizados.** Si el juego cambia (versión nueva), se hace una copia nueva y lo
+  ya traducido sale de la memoria, sin volver a pedírselo a la IA.
 
 ## Requisitos
 

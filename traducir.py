@@ -7,9 +7,9 @@ Comandos sueltos:
   python traducir.py extraer     <juego> [-o textos.json] [--idioma spanish]
   python traducir.py inyectar     <juego> <textos.json>
   python traducir.py ida-y-vuelta <juego> [--idioma spanish]
-  python traducir.py lint         <juego> --sdk <carpeta del SDK de Ren'Py>
+  python traducir.py lint         <juego>                    (con el motor del propio juego)
   python traducir.py glosario     <juego> <textos.json>      (crea la plantilla del glosario)
-  python traducir.py traducir     <textos.json> [--modelo aya-expanse:8b] [--lote 12] [--limite N]
+  python traducir.py traducir     <textos.json> [--modelo aya-expanse:8b] [--lote 24] [--limite N]
   python traducir.py imagenes-detectar <juego> [-o imagenes.json] [--ignorar title_logo ...]
   python traducir.py imagenes-generar  <imagenes.json>   (propuestas + hoja antes/después)
   python traducir.py imagenes-aplicar  <imagenes.json>   (copia las propuestas a game/tl/<idioma>/)
@@ -89,15 +89,10 @@ def cmd_ida_y_vuelta(a):
 
 
 def cmd_lint(a):
-    python_sdk = os.path.join(a.sdk, "lib", "py2-windows-x86_64", "python.exe")
-    if not os.path.exists(python_sdk):
-        python_sdk = os.path.join(a.sdk, "lib", "py3-windows-x86_64", "python.exe")
-    r = subprocess.run([python_sdk, "-O", os.path.join(a.sdk, "renpy.py"), a.juego, "lint"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
-    print(r.stdout)
-    if r.stderr.strip():
-        print(r.stderr)
-    return r.returncode
+    """lint con el motor que trae el propio juego (el mismo que usa el comando único)."""
+    codigo, salida = renpy.correr_motor(a.juego, "lint")
+    print(salida)
+    return 1 if codigo is None else codigo
 
 
 def cmd_glosario(a):
@@ -491,6 +486,11 @@ def cmd_todo(a):
         # El motor solo genera tl/ para scripts .rpy: se decompilan con unrpyc solo para eso.
         print("Scripts solo compilados (.rpyc): %d. Decompilando con unrpyc..." % len(solo_compilados),
               flush=True)
+        if not os.path.exists(os.path.join(renpy.UNRPYC, "unrpyc.py")):
+            print("Falta unrpyc (este juego no trae sus scripts .rpy). Instálalo con:\n"
+                  "  git clone https://github.com/CensoredUsername/unrpyc \"%s\"\n"
+                  "y vuelve a correr traducir." % renpy.UNRPYC)
+            return 1
         fallas, salida = renpy.descompilar(copia, solo_compilados)
         descompilados = solo_compilados
         if fallas:
@@ -677,7 +677,6 @@ def main():
 
     s = sub.add_parser("lint")
     s.add_argument("juego")
-    s.add_argument("--sdk", required=True)
     s.set_defaults(f=cmd_lint)
 
     s = sub.add_parser("glosario")
