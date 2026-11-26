@@ -102,11 +102,12 @@ def cmd_glosario(a):
         print("Ya existe, no se sobrescribe:", ruta)
         return 1
     pjs = renpy.personajes(a.juego)
-    glosario.guardar(glosario.plantilla(pjs), ruta)
+    g = glosario.plantilla(pjs)
+    _preguntar_generos(g, formato.cargar(a.json)["entradas"])
+    glosario.guardar(g, ruta)
     print("Glosario creado:", ruta)
     for clave, nombre in pjs.items():
         print("  %s = %s" % (clave, nombre))
-    print("Completa el género (m/f) del protagonista y de cada personaje.")
 
 
 def _traducir_json(ruta_json, ruta_g, cliente, lote=24, limite=None, archivo=None,
@@ -425,22 +426,35 @@ def cmd_parche(a):
 
 # ------------------------------------------------------------ comando único (autónomo)
 
-def _preguntar_generos(g):
-    """Pregunta en la consola el género del protagonista y de cada personaje.
-    Sin consola (o Enter) queda "?" = no definido (la IA evita marcar el género)."""
+GENEROS = {"m": "hombre", "f": "mujer", "?": "no definido"}
+
+
+def _preguntar_generos(g, entradas):
+    """Sugiere el género de cada personaje leyendo los textos (he/she cerca de su nombre).
+    Con consola, pregunta con la sugerencia como respuesta por defecto (Enter); sin
+    consola, usa la sugerencia. "?" = no definido (la IA evita marcar el género)."""
+    sugerido = glosario.sugerir_generos(
+        {c: p["nombre"] for c, p in g["personajes"].items()}, entradas)
+    for clave, p in g["personajes"].items():
+        genero, nm, nf = sugerido[clave]
+        p["genero"] = genero
+        print("Género sugerido de %s: %s (pistas: %d de hombre, %d de mujer)"
+              % (p["nombre"], GENEROS[genero], nm, nf))
     if not sys.stdin or not sys.stdin.isatty():
-        print("Glosario: sin consola para preguntar; géneros 'no definido'.")
+        print("Glosario: sin consola para preguntar; se usan los géneros sugeridos "
+              "(protagonista: no definido). Se pueden cambiar en el glosario.")
         return
 
-    def pedir(texto):
+    def pedir(texto, defecto):
         while True:
-            r = input(texto + " (m = hombre, f = mujer, Enter = no sé): ").strip().lower()
-            if r in ("m", "f", ""):
-                return r or "?"
+            r = input("%s (m = hombre, f = mujer, ? = no sé; Enter = %s): "
+                      % (texto, GENEROS[defecto])).strip().lower()
+            if r in ("m", "f", "?", ""):
+                return r or defecto
 
-    g["protagonista"]["genero"] = pedir("Género del protagonista")
+    g["protagonista"]["genero"] = pedir("Género del protagonista", g["protagonista"]["genero"])
     for p in g["personajes"].values():
-        p["genero"] = pedir("Género de %s" % p["nombre"])
+        p["genero"] = pedir("Género de %s" % p["nombre"], p["genero"])
 
 
 def _nombre_juego(juego):
@@ -473,15 +487,30 @@ def _acceso_directo(juego, nombre):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+HUELLA_VERSION = 2   # sube si cambia cómo se calcula (la huella vieja no cuenta como cambio)
+
+
+def _recompilable(raiz, n, nombres):
+    """Un .rpyc/.rpymc con su fuente al lado (x.rpy, x_ren.py, x.rpym): el motor lo
+    reescribe solo con abrir el juego, así que no indica una versión nueva. Un juego que
+    trae solo .rpyc sí cuenta (ahí el motor no los toca)."""
+    base, ext = os.path.splitext(n)
+    fuentes = {".rpyc": (base + ".rpy", base + "_ren.py"), ".rpymc": (base + ".rpym",)}
+    return any(f in nombres for f in fuentes.get(ext.lower(), ()))
+
+
 def _huella(juego):
     """Huella del juego original: ruta, tamaño y fecha de cada archivo de game/ (sin
-    saves/ ni cache/). Si cambia, el juego se actualizó."""
+    saves/ ni cache/ ni lo que el motor recompila al abrir el juego). Si cambia, el
+    juego se actualizó."""
     import hashlib
     h = hashlib.sha1()
     base = os.path.join(juego, "game")
     for raiz, dirs, nombres in os.walk(base):
         dirs[:] = sorted(d for d in dirs if d not in ("saves", "cache"))
         for n in sorted(nombres):
+            if _recompilable(raiz, n, nombres):
+                continue
             ruta = os.path.join(raiz, n)
             st = os.stat(ruta)
             rel = os.path.relpath(ruta, base).replace("\\", "/")
@@ -491,7 +520,8 @@ def _huella(juego):
 
 def cmd_todo(a):
     """traducir "<juego>": copia -> scripts -> tl -> extraer -> glosario -> traducir ->
-    inyectar -> imágenes -> lint (si hay errores nuevos, se deshace) -> acceso directo."""
+    inyectar -> imágenes -> lint (si hay errores nuevos, se deshace) -> parche -> acceso
+    directo."""
     import argparse as _ap
     import shutil
     origen = os.path.abspath(a.juego)
@@ -521,25 +551,31 @@ def cmd_todo(a):
         huella = _huella(origen)
         if os.path.exists(copia) and os.path.exists(j_origen):
             with open(j_origen, encoding="utf-8") as f:
-                anterior = json.load(f).get("huella")
-            if anterior != huella:
-                # El juego cambió (versión nueva): copia nueva. Lo traducido sale de la
-                # memoria; el glosario se pasa tal cual. La copia vieja se aparta, no se borra.
+                guardado = json.load(f)
+            # Huella calculada de otra forma (versión vieja de la herramienta): no se puede
+            # comparar; se guarda la nueva y se sigue con la misma copia.
+            if guardado.get("huella_version") == HUELLA_VERSION and guardado.get("huella") != huella:
+                # El juego cambió (versión nueva): copia nueva. Pasan el glosario y textos.json
+                # (combinar conserva lo traducido, lo marcado a revisar y lo manual de cada
+                # línea que sigue igual); lo demás sale de la memoria. La copia vieja se
+                # aparta, no se borra.
                 apartada = "%s (anterior %s)" % (copia, time.strftime("%Y%m%d_%H%M%S"))
                 print("El juego original cambió (¿versión nueva?). La copia anterior queda en:\n  %s"
                       % apartada)
                 os.rename(copia, apartada)
                 os.makedirs(os.path.join(copia, "_traductor"))
                 shutil.copytree(origen, copia, dirs_exist_ok=True)
-                viejo = os.path.join(apartada, "_traductor", "glosario.json")
-                if os.path.exists(viejo):
-                    shutil.copy2(viejo, os.path.join(copia, "_traductor", "glosario.json"))
+                for n in ("glosario.json", "textos.json"):
+                    viejo = os.path.join(apartada, "_traductor", n)
+                    if os.path.exists(viejo):
+                        shutil.copy2(viejo, os.path.join(copia, "_traductor", n))
         elif not os.path.exists(copia):
             print("Copiando a", copia, "...", flush=True)
             shutil.copytree(origen, copia)
         os.makedirs(os.path.dirname(j_origen), exist_ok=True)
         with open(j_origen, "w", encoding="utf-8") as f:
-            json.dump({"origen": origen, "huella": huella}, f, ensure_ascii=False, indent=2)
+            json.dump({"origen": origen, "huella": huella, "huella_version": HUELLA_VERSION},
+                      f, ensure_ascii=False, indent=2)
     print(copia)
     datos_dir = os.path.join(copia, "_traductor")
     os.makedirs(datos_dir, exist_ok=True)
@@ -626,7 +662,7 @@ def cmd_todo(a):
             shutil.copy2(a.glosario, j_glos)
         else:
             g = glosario.plantilla(renpy.personajes(copia))
-            _preguntar_generos(g)
+            _preguntar_generos(g, nuevos["entradas"])
             glosario.guardar(g, j_glos)
     print(j_glos, "(edítalo y vuelve a correr: solo se retraducen las líneas afectadas)")
 
@@ -699,6 +735,8 @@ def cmd_todo(a):
         return 1
     shutil.rmtree(foto)
     print("OK: sin errores nuevos (%d avisos que ya traía el juego)." % len(base))
+    # Zip listo para aplicar la traducción sobre el juego original (no reemplaza nada).
+    cmd_parche(_ap.Namespace(juego=copia, salida=None, idioma=a.idioma))
 
     lnk = _acceso_directo(copia, _nombre_juego(copia))
     # Con filas rechazadas no se rehace el Excel: se perderían las correcciones del autor.

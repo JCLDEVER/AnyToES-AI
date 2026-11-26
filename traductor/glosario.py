@@ -25,6 +25,65 @@ def plantilla(personajes):
     }
 
 
+PRONOMBRE_M = {"he", "him", "his", "himself"}
+PRONOMBRE_F = {"she", "her", "hers", "herself"}
+PRONOMBRE = re.compile(r"\b(?:he|him|his|himself|she|her|hers|herself)\b", re.IGNORECASE)
+# Mínimo de pistas para sugerir un género, y qué parte deben ser del mismo género.
+GENERO_MIN_PISTAS = 3
+GENERO_MAYORIA = 0.75
+
+
+def _vocativo(texto, m):
+    """El nombre se usa para hablarle al personaje ("It hurts, Marlowe." / "Marlowe, you're
+    weak"): el pronombre que sigue suele ser de quien habla, no de él."""
+    antes = re.sub(r"\{[^}]*\}", "", texto[:m.start()]).rstrip(" \"'“‘")
+    despues = re.sub(r"\{[^}]*\}", "", texto[m.end():]).lstrip(" ")
+    return (not antes or antes[-1] in ",.!?…") and (not despues or despues[0] in ",.!?…;")
+
+
+def sugerir_generos(personajes, entradas):
+    """Sugiere el género de cada personaje leyendo los textos: el primer he/him/his o
+    she/her que aparece después de su nombre (en la misma línea o en la siguiente del
+    mismo archivo), si antes no aparece otro personaje. No cuentan las líneas que dice
+    el propio personaje (ahí "she" es otra persona).
+    personajes: {clave: nombre}. Devuelve {clave: (genero, pistas_m, pistas_f)}, con
+    genero "m", "f" o "?" (pocas pistas o mezcladas)."""
+    patrones = {c: re.compile(r"(?<![\w\[])%s(?![\w\]])" % re.escape(n))
+                for c, n in personajes.items() if n and len(n) >= 2}
+    cuenta = {c: [0, 0] for c in personajes}
+    dialogos = [e for e in entradas if e.get("tipo") == "dialogo"]
+    for i, e in enumerate(dialogos):
+        texto = e.get("original", "")
+        for clave, patron in patrones.items():
+            if e.get("quien") == clave:
+                continue
+            m = next((m for m in patron.finditer(texto) if not _vocativo(texto, m)), None)
+            if not m:
+                continue
+            resto = texto[m.end():]
+            sig = dialogos[i + 1] if i + 1 < len(dialogos) else None
+            if sig is not None and sig["archivo"] == e["archivo"] and sig.get("quien") != clave:
+                resto += "\n" + sig.get("original", "")
+            p = PRONOMBRE.search(resto)
+            if not p:
+                continue
+            # Otro personaje nombrado antes del pronombre: no se sabe a quién se refiere.
+            if any(o != clave and op.search(resto[:p.start()]) for o, op in patrones.items()):
+                continue
+            cuenta[clave][0 if p.group(0).lower() in PRONOMBRE_M else 1] += 1
+    salida = {}
+    for clave, (nm, nf) in cuenta.items():
+        total = nm + nf
+        genero = "?"
+        if total >= GENERO_MIN_PISTAS:
+            if nm >= GENERO_MAYORIA * total:
+                genero = "m"
+            elif nf >= GENERO_MAYORIA * total:
+                genero = "f"
+        salida[clave] = (genero, nm, nf)
+    return salida
+
+
 def cargar(ruta):
     with io.open(ruta, encoding="utf-8") as f:
         return json.load(f)

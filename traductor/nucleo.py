@@ -8,6 +8,7 @@ import re
 
 from . import glosario as glos
 from . import marcas
+from . import medida
 
 LETRAS = re.compile(r"[^\W\d_]", re.UNICODE)
 LARGO_INTERFAZ = 30   # textos cortos (botones, menús): se controla el largo
@@ -15,6 +16,8 @@ LARGO_INTERFAZ = 30   # textos cortos (botones, menús): se controla el largo
 
 def _limite(entrada, protegido):
     visible = len(marcas.MARCA.sub("", protegido))
+    if entrada.get("ancho"):
+        return None   # botón con ancho conocido: se mide en píxeles (medida.py), no en letras
     if entrada["tipo"] not in ("texto", "nombre", "imagen") or entrada.get("largo_libre"):
         # Diálogo (y textos sin espacio apretado, "largo_libre"): límite amplio, solo para
         # atrapar a la IA cuando traduce otra línea (la del contexto) en vez de la pedida.
@@ -193,7 +196,7 @@ def _falta_fijo(traducido, fijos):
     return next((f for f in fijos if f.lower() not in visible), None)
 
 
-def _revisar(traducido, codigos, maximo, original="", fijos=()):
+def _revisar(traducido, codigos, maximo, original="", fijos=(), ancho=None):
     motivo = marcas.validar(traducido, codigos, _opcionales(codigos, original))
     if motivo:
         return motivo
@@ -222,6 +225,10 @@ def _revisar(traducido, codigos, maximo, original="", fijos=()):
         return ("demasiado largo: «%s» tiene %d caracteres y el máximo es %d; usa una forma "
                 "más corta" % (marcas.MARCA.sub("", traducido),
                                len(marcas.MARCA.sub("", traducido)), maximo))
+    no_cabe = medida.no_cabe(traducido, ancho) if ancho else None
+    if no_cabe:
+        return ("demasiado largo: «%s» no cabe en el botón (ocupa %d px y caben %d); usa una "
+                "forma más corta" % (marcas.MARCA.sub("", traducido), no_cabe[0], no_cabe[1]))
     return None
 
 
@@ -291,6 +298,9 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         # ("Grim Reaper" -> "la Muerte").
         if e.get("traduccion") is not None and not dudosa:
             dudosa = _falta_fijo(e["traduccion"], glos.fijos(glosario, e["original"])) is not None
+        # Botón con ancho conocido donde la traducción no cabe (se midió después de traducir).
+        if e.get("traduccion") is not None and not dudosa and e.get("ancho"):
+            dudosa = medida.no_cabe(e["traduccion"], e["ancho"]) is not None
         # "previa": ya se había trabajado (a revisar, dudosa, o traducida con otro glosario).
         previa = dudosa or bool(e.get("revisar")) or e.get("traduccion") is not None
         if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
@@ -333,6 +343,7 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             preparadas.append({"e": e, "id": str(len(preparadas)), "texto": protegido,
                                "firma": glos.firma_entrada(glosario, e["original"], e.get("quien")),
                                "codigos": codigos, "max": _limite(e, protegido), "tipo": e["tipo"],
+                               "ancho": e.get("ancho"),
                                "bordes": (borde_izq, borde_der), "nota": nota,
                                "quien": glos.nombre_de(glosario, e.get("quien")),
                                "fijos": glos.fijos(glosario, centro)})
@@ -430,14 +441,23 @@ def _ultimo_recurso(ia, p, instr, motivo):
     """Cuando los reintentos normales fallan. Devuelve la traducción final o None (a revisar).
     Todas las salidas pasan por la misma validación; ninguna pone códigos que no estaban."""
     otra = []
-    # 1. Botón o menú demasiado largo: un intento más, pidiendo abreviar.
-    if motivo.startswith("demasiado largo") and p["max"]:
+    # 1. Botón o menú demasiado largo: un intento más, pidiendo abreviar; si tampoco cabe,
+    #    se abrevia sin IA (_abreviar) la última respuesta.
+    if motivo.startswith("demasiado largo") and (p["max"] or p.get("ancho")):
+        maximo = p["max"]
+        if p.get("ancho"):   # caracteres que caben, aproximado desde el original
+            ocupa = medida.ancho_px(p["texto"], p["ancho"]["fuente"], p["ancho"]["tam"]) or 1
+            maximo = max(1, int(len("".join(medida.visible(p["texto"])))
+                                * p["ancho"]["px"] / ocupa))
         pista = instr + ("\n- Es un botón: la traducción debe tener como MÁXIMO %d caracteres. "
                          "Usa una forma corta o abreviada (por ejemplo, una sola palabra)."
-                         % p["max"])
+                         % maximo)
         if not _consultar(ia, [p], pista, None, otra, semilla=13):
             return otra[0][1]
-        return None
+        if p["e"]["tipo"] == "dialogo" or p["e"].get("largo_libre") or not p.get("ultimo"):
+            return None
+        corta = _abreviar(p["ultimo"], lambda t: _revisar_p(p, t) is None, p.get("fijos", ()))
+        return _armar(p, corta) if corta is not None else None
     # 2. La IA suele comerse las marcas de cursiva/negrita de una palabra ("I {i}am{/i} the
     #    reaper") y los saltos de línea manuales (\n). Se pide la línea sin esas etiquetas
     #    (siempre se quitan en pares, así que no puede quedar una abierta) y sin los saltos,
@@ -530,13 +550,73 @@ def _consultar(ia, preparadas, instr, contexto, resultados, semilla=1):
     fallidas = []
     for p in preparadas:
         t = respuesta.get(p["id"])
-        motivo = ("la IA no devolvió esta línea" if t is None
-                  else _revisar(t, p["codigos"], p["max"], p["e"]["original"], p.get("fijos", ())))
+        motivo = "la IA no devolvió esta línea" if t is None else _revisar_p(p, t)
         if motivo:
+            if t is not None:
+                p["ultimo"] = t   # para abreviarlo si al final sigue siendo largo
             fallidas.append((p, motivo))
             continue
-        t = _abrir_preguntas(t, p["e"]["original"])
-        # Bordes (espacios y códigos al inicio/fin) tal cual el original.
-        izq, der = p["bordes"]
-        resultados.append((p, izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der, None))
+        resultados.append((p, _armar(p, t), None))
     return fallidas
+
+
+def _revisar_p(p, t):
+    return _revisar(t, p["codigos"], p["max"], p["e"]["original"], p.get("fijos", ()),
+                    p.get("ancho"))
+
+
+def _armar(p, t):
+    """Traducción final: ¿ que falta, códigos restaurados y bordes (espacios y códigos al
+    inicio/fin) tal cual el original."""
+    t = _abrir_preguntas(t, p["e"]["original"])
+    izq, der = p["bordes"]
+    return izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der
+
+
+# Botón que no cabe aunque la IA abrevió: formas cortas comunes de interfaz, sin IA.
+# Se prueban en orden, acumulando, hasta que cabe: 1) palabras y frases con abreviatura
+# conocida; 2) sin artículo después de preposición ("de las elecciones" -> "de
+# elecciones"); 3) la palabra más larga cortada como abreviatura ("Decoración" -> "Decor.").
+ABREVIATURAS = [
+    ("después de", "tras"), ("configuración", "config."), ("información", "info."),
+    ("automático", "auto."), ("automática", "auto."), ("siguiente", "sig."),
+    ("anterior", "ant."), ("página", "pág."), ("volumen", "vol."), ("velocidad", "vel."),
+    ("número", "n.º"), ("pantalla completa", "pant. completa"),
+]
+ARTICULO = re.compile(r"(?i)\b(de|a|en|con|para|por|sin) (?:el|la|los|las) ")
+VOCAL = set("aeiouáéíóúü")
+
+
+def _cortar(palabra):
+    """Abreviatura de una palabra larga: corta después de la consonante que va antes de
+    una vocal, desde la 5.ª letra ("Decoración" -> "Decor.", "escritorio" -> "escrit.")."""
+    if len(palabra) < 8 or not palabra.isalpha():
+        return None
+    for i in range(4, len(palabra) - 2):
+        if palabra[i].lower() not in VOCAL and palabra[i + 1].lower() in VOCAL:
+            return palabra[:i + 1] + "."
+    return None
+
+
+def _abreviar(t, cabe, fijos=()):
+    """Versiones cada vez más cortas de t (texto protegido); la primera que cabe, o None."""
+    if cabe(t):
+        return t
+    for larga, corta in ABREVIATURAS:
+        t = re.sub(r"(?i)\b%s\b" % re.escape(larga),
+                   lambda m: corta[0].upper() + corta[1:] if m.group(0)[0].isupper() else corta, t)
+    if cabe(t):
+        return t
+    t = ARTICULO.sub(lambda m: m.group(1) + " ", t)
+    if cabe(t):
+        return t
+    fijas = {w.lower() for f in fijos for w in f.split()}
+    while True:
+        palabras = [w for w in re.findall(r"[^\W\d_]+", t)
+                    if w.lower() not in fijas and _cortar(w)]
+        if not palabras:
+            return None
+        larga = max(palabras, key=len)
+        t = re.sub(r"\b%s\b" % re.escape(larga), _cortar(larga), t, count=1)
+        if cabe(t):
+            return t

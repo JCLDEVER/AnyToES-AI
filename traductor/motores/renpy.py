@@ -191,7 +191,25 @@ def extraer(juego, idioma="spanish"):
             if rel == ARCHIVO_EXTRA and n >= 2 and lineas[n - 2].strip() == MARCA_CLAVE:
                 e["nota"] = NOTA_CLAVE
             datos["entradas"].append(e)
+    # Botones y rótulos con ancho conocido: la traducción debe caber en píxeles.
+    medidas = anchos_pantallas(juego)
+    for e in datos["entradas"]:
+        if e["tipo"] == "texto" and not e.get("largo_libre") and e["original"] in medidas:
+            e["ancho"] = medidas[e["original"]]
     return datos
+
+
+def anchos_pantallas(juego):
+    """{texto original: {"px", "fuente", "tam"}} de los textos de pantallas con ancho conocido."""
+    from . import renpy_anchos
+    rpy = [(rel, leer().decode("utf-8-sig", "replace"))
+           for rel, leer in sorted(fuentes(juego).items()) if not _es_tl(rel)]
+    try:
+        return renpy_anchos.anchos(juego, rpy, archivos_juego(juego, (".ttf", ".otf")),
+                                   os.path.join(juego, "_traductor", "_fuentes"))
+    except Exception as err:   # sin medidas se usa el límite por letras de siempre
+        print("Aviso: no se pudo medir el ancho de los botones (%s); se cuentan letras." % err)
+        return {}
 
 
 # ------------------------------------------------- textos en Python sin _() (renpy.input)

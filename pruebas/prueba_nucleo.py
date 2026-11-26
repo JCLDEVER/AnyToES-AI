@@ -95,6 +95,100 @@ caso("palabra del jugador omitida: pasa", e[0]["traduccion"], "[pet_She] frota s
 e = traducir(["Room Decor"], lambda t, s: "Deco cuarto" if s == 13 else "Decoración de habitación",
              tipo="texto")
 caso("botón largo: intento extra abreviando", e[0]["traduccion"], "Deco cuarto")
+# La IA no abrevia: se abrevia sin IA (frases conocidas, artículos, palabra más larga).
+e = traducir(["Desk Decor"], lambda t, s: "Decoración de escritorio", tipo="texto")
+caso("botón largo: se corta la palabra más larga", e[0]["traduccion"], "Decor. de escritorio")
+e = traducir(["After Choices"], lambda t, s: "Después de las elecciones", tipo="texto")
+caso("botón largo: abreviatura conocida", e[0]["traduccion"], "Tras las elecciones")
+caso("botón largo: el nombre fijo no se abrevia",
+     nucleo._abreviar("Habitación del Grim Reaper", lambda t: len(t) <= 22, ["Grim Reaper"]),
+     "Habit. del Grim Reaper")
+
+# --- ancho real de botones (en píxeles, con la fuente del juego)
+from traductor import medida  # noqa: E402
+ARIAL = r"C:\Windows\Fonts\arial.ttf"
+if os.path.exists(ARIAL):
+    px = int(medida.ancho_px("Encendido", ARIAL, 28)) + 2
+    ancho = {"px": px, "fuente": ARIAL, "tam": 28}
+    caso("cabe en píxeles", medida.no_cabe("Encendido", ancho), None)
+    caso("no cabe en píxeles", medida.no_cabe("Encendido siempre", ancho) is not None, True)
+    caso("códigos no ocupan lugar", medida.no_cabe("{b}Encendido{/b}", ancho), None)
+
+    def con_ancho(original, traduccion, responder):
+        es = [{"archivo": "a", "linea": 0, "id": "0", "tipo": "texto", "original": original,
+               "traduccion": traduccion, "firma": gl.firma_entrada(GLOSARIO, original, None),
+               "ancho": ancho}]
+        nucleo.traducir({"entradas": es}, GLOSARIO, Memoria(), IAFalsa(responder))
+        return es[0]["traduccion"]
+    # "On" (2 letras) con límite por letras daría 12; en píxeles cabe "Encendido" (9).
+    caso("botón con ancho: no cuenta letras", con_ancho("On", None, lambda t, s: "Encendido"),
+         "Encendido")
+    caso("botón con ancho: ya traducido que no cabe se retraduce",
+         con_ancho("On", "Encendido siempre", lambda t, s: "Sí"), "Sí")
+
+    import tempfile  # noqa: E402
+    from traductor.motores import renpy_anchos  # noqa: E402
+    PANTALLA = """define gui.text_font = "arial.ttf"
+define gui.text_size = 30
+style chico:
+    size 20
+screen prueba():
+    frame:
+        area (0, 0, 300, 50)
+        text _("Desk Decor") size 40
+    frame:
+        xsize 400
+        text "Small" style "chico"
+    hbox:
+        xsize 500
+        textbutton _("In hbox")
+    vbox:
+        xpos 1800
+        textbutton _("Edge")
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        r = renpy_anchos.anchos(tmp, [("screens.rpy", PANTALLA)],
+                                {"arial.ttf": lambda: open(ARIAL, "rb").read()}, tmp)
+        caso("ancho desde area del contenedor", (r["Desk Decor"]["px"], r["Desk Decor"]["tam"]),
+             (300, 40))
+        caso("tamaño desde el estilo", r["Small"]["tam"], 20)
+        caso("dentro de hbox: ancho desconocido", "In hbox" in r, False)
+        caso("ubicado con xpos: hasta el borde", r["Edge"]["px"], 120)
+
+    # Negrita en imágenes: "Installed:" en negrita salía como "Instalado:" normal.
+    import numpy as np  # noqa: E402
+    from PIL import ImageFont  # noqa: E402
+    from traductor import imagenes as im  # noqa: E402
+
+    def elegida(trazo):
+        t = im._tinta("Installed:", ImageFont.truetype(ARIAL, 40), trazo)
+        m = np.zeros((t.shape[0] + 10, t.shape[1] + 10), bool)
+        m[5:5 + t.shape[0], 5:5 + t.shape[1]] = t
+        caja = (5, 4 + t.shape[0], 5, 4 + t.shape[1])
+        return im.es_negrita(im.elegir_fuente([ARIAL], ["Installed:"], m, [caja])[0])
+    caso("imagen: texto en negrita usa variante gruesa", elegida(2), True)
+    caso("imagen: texto normal sigue normal", elegida(0), False)
+
+# --- huella del juego original
+import traducir  # noqa: E402
+caso("huella: .rpyc con su _ren.py no cuenta",
+     traducir._recompilable("g", "glitch.rpyc", ["glitch.rpyc", "glitch_ren.py"]), True)
+caso("huella: .rpyc con su .rpy no cuenta",
+     traducir._recompilable("g", "script.rpyc", ["script.rpyc", "script.rpy"]), True)
+caso("huella: .rpyc solo (sin fuente) cuenta",
+     traducir._recompilable("g", "script.rpyc", ["script.rpyc"]), False)
+
+# --- géneros sugeridos
+dlg = lambda o, q=None, a="a": {"archivo": a, "tipo": "dialogo", "original": o, "quien": q}
+sug = gl.sugerir_generos({"n": "Niall", "m": "Marlowe"}, [
+    dlg("Niall smiles. He looks happy."), dlg("Niall waves."), dlg("He is tired."),
+    dlg("I saw Niall yesterday, his hair was wet."),
+    dlg("It hurts, Marlowe.", "n"), dlg("He looks away."),      # vocativo: no cuenta
+    dlg("Marlowe, you're weak.", "n"), dlg("She sighs."),
+    dlg("Marlowe looks at Niall. He nods."),                   # otro nombre antes: no cuenta
+])
+caso("género sugerido: hombre", sug["n"][0], "m")
+caso("género sugerido: vocativos no cuentan", sug["m"], ("?", 0, 0))
 
 # --- validación de contenido
 caso("frase cortada", nucleo._dudosa("The alchemist slowly dipped one set of fingertips into the water.",

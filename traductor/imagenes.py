@@ -195,12 +195,59 @@ def borrar(rgba, m, iteraciones=400, modo="opaco"):
 
 # ---------- elegir la fuente ----------
 
-def _tinta(texto, fuente):
+# Negrita: se mide el grosor del trazo (2 x área / borde) de las letras originales y de
+# la fuente elegida dibujada igual. Si el original es claramente más grueso, se usa la
+# variante gruesa (instancia "Bold" de una fuente variable o trazo agregado, en fracción
+# del tamaño) de grosor más parecido. Mucho más grueso no es negrita: la máscara tomó
+# una mancha (un recuadro), no letras.
+TRAZOS_NEGRITA = (0.02, 0.035, 0.05, 0.07)
+NEGRITA_MIN, NEGRITA_MAX = 1.35, 2.2
+NEGRITAS = ("Bold", "SemiBold", "ExtraBold", "Black", "Heavy")
+
+
+def _abrir_fuente(spec, tam):
+    """spec = (ruta, variación o None, trazo). Devuelve (fuente, trazo en px)."""
+    ruta, variacion, trazo = spec
+    fuente = ImageFont.truetype(ruta, tam)
+    if variacion:
+        fuente.set_variation_by_name(variacion)
+    return fuente, int(round(trazo * tam))
+
+
+def variantes(ruta, negrita=True):
+    """La fuente normal y, si negrita, sus variantes gruesas."""
+    salida = [(ruta, None, 0.0)]
+    if not negrita:
+        return salida
+    try:
+        nombres = [n.decode("utf-8", "replace") if isinstance(n, bytes) else n
+                   for n in ImageFont.truetype(ruta, 20).get_variation_names()]
+    except Exception:   # no es una fuente variable
+        nombres = []
+    gruesas = [n for n in NEGRITAS if n in nombres]
+    if gruesas:
+        salida.append((ruta, gruesas[0], 0.0))
+    salida += [(ruta, None, t) for t in TRAZOS_NEGRITA]
+    return salida
+
+
+def es_negrita(spec):
+    return bool(spec[1]) or spec[2] > 0
+
+
+def nombre_fuente(spec):
+    ruta, variacion, trazo = spec
+    extra = variacion or ("negrita +%d%%" % round(trazo * 100) if trazo else "")
+    return os.path.basename(ruta) + (" (%s)" % extra if extra else "")
+
+
+def _tinta(texto, fuente, trazo=0):
     """Máscara booleana del texto dibujado (recortada a la tinta)."""
-    caja = fuente.getbbox(texto)
+    caja = fuente.getbbox(texto, stroke_width=trazo)
     w, h = caja[2] - caja[0] + 4, caja[3] - caja[1] + 4
     img = Image.new("L", (max(w, 1), max(h, 1)), 0)
-    ImageDraw.Draw(img).text((2 - caja[0], 2 - caja[1]), texto, font=fuente, fill=255)
+    ImageDraw.Draw(img).text((2 - caja[0], 2 - caja[1]), texto, font=fuente, fill=255,
+                             stroke_width=trazo, stroke_fill=255)
     a = np.asarray(img) > 127
     ys, xs = np.nonzero(a)
     if not len(xs):
@@ -215,24 +262,53 @@ def _parecido(a, b):
     return (a2 & b).sum() / union if union else 0.0
 
 
-def elegir_fuente(fuentes, textos_lineas, m, cajas):
-    """Prueba cada fuente dibujando el texto original. Devuelve (ruta, puntaje, tamaño)."""
+def _puntaje(spec, textos_lineas, m, cajas):
+    """(parecido medio, tamaño) de una variante de fuente dibujando el texto original."""
+    puntajes, tamanos = [], []
+    for texto, (y0, y1, x0, x1) in zip(textos_lineas, cajas):
+        t = _tinta(texto, *_abrir_fuente(spec, 100))
+        if not t.size:
+            return None
+        tam = max(6, int(round(100 * (y1 - y0 + 1) / t.shape[0])))
+        t = _tinta(texto, *_abrir_fuente(spec, tam))
+        r = t.shape[1] / float(x1 - x0 + 1)
+        puntajes.append(_parecido(t, m[y0:y1 + 1, x0:x1 + 1]) * min(r, 1 / r))
+        tamanos.append(tam)
+    return (float(np.mean(puntajes)), int(np.median(tamanos))) if puntajes else None
+
+
+def grosor(mascara):
+    """Grosor medio del trazo en px: 2 x área / píxeles de borde."""
+    borde = mascara & ~_erosionar(mascara, 1)
+    return 2.0 * mascara.sum() / max(1, borde.sum())
+
+
+def _grosor_dibujado(spec, textos_lineas, tam):
+    return float(np.mean([grosor(_tinta(t, *_abrir_fuente(spec, tam))) for t in textos_lineas]))
+
+
+def elegir_fuente(fuentes, textos_lineas, m, cajas, negrita=True):
+    """La fuente que mejor imita el texto original y, si negrita y el original es más
+    grueso, su variante gruesa. Devuelve (spec, puntaje, tamaño); spec = (ruta,
+    variación, trazo)."""
     mejor = (None, -1.0, 0)
     for ruta in fuentes:
-        puntajes, tamanos = [], []
-        for texto, (y0, y1, x0, x1) in zip(textos_lineas, cajas):
-            t = _tinta(texto, ImageFont.truetype(ruta, 100))
-            if not t.size:
-                puntajes = []
-                break
-            tam = max(6, int(round(100 * (y1 - y0 + 1) / t.shape[0])))
-            t = _tinta(texto, ImageFont.truetype(ruta, tam))
-            r = t.shape[1] / float(x1 - x0 + 1)
-            puntajes.append(_parecido(t, m[y0:y1 + 1, x0:x1 + 1]) * min(r, 1 / r))
-            tamanos.append(tam)
-        if puntajes and np.mean(puntajes) > mejor[1]:
-            mejor = (ruta, float(np.mean(puntajes)), int(np.median(tamanos)))
-    return mejor
+        spec = (ruta, None, 0.0)
+        r = _puntaje(spec, textos_lineas, m, cajas)
+        if r and r[0] > mejor[1]:
+            mejor = (spec, r[0], r[1])
+    if not negrita or mejor[0] is None:
+        return mejor
+    spec, _, tam = mejor
+    original = float(np.mean([grosor(m[y0:y1 + 1, x0:x1 + 1]) for y0, y1, x0, x1 in cajas]))
+    normal = _grosor_dibujado(spec, textos_lineas, tam)
+    if not NEGRITA_MIN <= original / max(normal, 1e-6) <= NEGRITA_MAX:
+        return mejor
+    gruesa = min(variantes(spec[0])[1:], key=lambda v: abs(
+        np.log(_grosor_dibujado(v, textos_lineas, tam) / original)))
+    r = _puntaje(gruesa, textos_lineas, m, cajas)
+    # La forma también debe parecerse al menos igual que la normal.
+    return (gruesa, r[0], r[1]) if r and r[0] >= mejor[1] else mejor
 
 
 # ---------- análisis y dibujo ----------
@@ -348,8 +424,8 @@ def _colocar(an, partes, ruta_f, tam, tam0):
     """Posiciones (x, y) de cada línea a este tamaño, o None si no cabe."""
     cajas = an["cajas"]
     alto, ancho = an["m"].shape
-    fuente = ImageFont.truetype(ruta_f, tam)
-    tintas = [_tinta(p, fuente) for p in partes]
+    fuente, trazo = _abrir_fuente(ruta_f, tam)
+    tintas = [_tinta(p, fuente, trazo) for p in partes]
     inter = (cajas[1][0] - cajas[0][0]) if len(cajas) > 1 else 0
     inter = int(round(inter * tam / float(tam0)))
     bloque = inter * (len(partes) - 1) + tintas[-1].shape[0]
@@ -381,10 +457,11 @@ def _dibujar(original, an, partes, pos, ruta_f, tam):
     escala = 4   # se dibuja a 4x y se reduce, para bordes suaves
     lienzo = Image.new("L", (ancho * escala, alto * escala), 0)
     d = ImageDraw.Draw(lienzo)
-    f4 = ImageFont.truetype(ruta_f, tam * escala)
+    f4, trazo4 = _abrir_fuente(ruta_f, tam * escala)
     for p, (x, y, _) in zip(partes, pos):
-        caja = f4.getbbox(p)
-        d.text((x * escala - caja[0], y * escala - caja[1]), p, font=f4, fill=255)
+        caja = f4.getbbox(p, stroke_width=trazo4)
+        d.text((x * escala - caja[0], y * escala - caja[1]), p, font=f4, fill=255,
+               stroke_width=trazo4, stroke_fill=255)
     alfa_txt = np.asarray(lienzo.resize((ancho, alto), Image.LANCZOS)).astype(float) / 255.0
 
     rgb = fondo[..., :3].astype(float)
@@ -462,7 +539,7 @@ def generar_grupo(originales, texto_es, textos_lineas, fuentes):
         if not verificar(o, nuevas[n], zona_texto(analisis[n]["m"]),
                          analisis[n]["franja"], analisis[n]["tope"]):
             return None, "%s: falló la verificación de seguridad" % n
-    info = {"modo": an_ref["modo"], "fuente": os.path.basename(ruta_f), "parecido": round(puntaje, 3),
+    info = {"modo": an_ref["modo"], "fuente": nombre_fuente(ruta_f), "parecido": round(puntaje, 3),
             "tam_original": tam0, "tam_final": tam, "lineas": partes, "efectos": efectos}
     return nuevas, info
 
@@ -567,7 +644,9 @@ def texto_valido(lineas_palabras, an, fuentes):
     if not reales:
         return False, 0.0
     textos = [" ".join(w for w, _ in l) for l in lineas_palabras]
-    parecido = elegir_fuente(fuentes, textos, an["m"], an["cajas"])[1] if fuentes else 0.0
+    # Sin variantes gruesas: aquí solo importa si hay texto (y es mucho más rápido).
+    parecido = (elegir_fuente(fuentes, textos, an["m"], an["cajas"], negrita=False)[1]
+                if fuentes else 0.0)
     conf = np.mean([c for _, c in palabras])
     return bool(conf >= CONF_MIN or parecido >= PARECIDO_MIN), parecido
 

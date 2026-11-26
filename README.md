@@ -23,6 +23,8 @@ busca lo contrario: **traducir todo lo posible sin romper nada.**
 3. **Traducir**: la IA traduce por lotes, con contexto, un glosario de personajes (género,
    tú/usted) y una memoria que evita repetir trabajo.
 4. **Revisar**: valida cada línea (marcas, largo, persona gramatical, restos de la IA).
+   En los botones con ancho conocido, mide la traducción en píxeles con la fuente del
+   juego; si no cabe, pide una forma corta y, si hace falta, la abrevia.
    Una línea que no pasa **nunca se inyecta**: queda en el idioma original y se marca
    para revisar.
 5. **Inyectar**: devuelve el texto al juego, con respaldo previo.
@@ -34,8 +36,8 @@ busca lo contrario: **traducir todo lo posible sin romper nada.**
 - Al final se verifica la copia con el propio motor del juego. Si aparece un error nuevo,
   la traducción se deshace sola.
 - El texto dibujado en imágenes se reescribe en una copia aparte, con el mismo tamaño y
-  sin salirse de la figura original. Si el texto en español no cabe, la imagen se queda
-  como estaba.
+  sin salirse de la figura original, con la fuente del juego que más se parece (en negrita
+  si el original lo está). Si el texto en español no cabe, la imagen se queda como estaba.
 
 ## Qué soporta
 
@@ -98,9 +100,11 @@ desde el menú Inicio.
    traducir "C:\ruta\al\juego"
    ```
 
-3. La primera vez te pregunta el género del protagonista y de cada personaje (para que la
-   traducción concuerde).
-4. Al terminar, deja un acceso directo en el escritorio: **"<nombre del juego> (ES)"**.
+3. La primera vez propone el género de cada personaje leyendo el juego (he/she cerca de
+   su nombre) y te pregunta el del protagonista y de cada personaje, con la propuesta como
+   respuesta por defecto (Enter). Sin consola, usa las propuestas.
+4. Al terminar, deja un acceso directo en el escritorio: **"<nombre del juego> (ES)"** y el
+   parche listo para compartir (ver abajo).
 
 Si se corta a mitad de camino, vuelve a correr el mismo comando: retoma donde quedó.
 
@@ -122,11 +126,13 @@ traducir "C:\ruta\al\juego" --solo-revisar
 
 ### Compartir la traducción (parche)
 
+Cada corrida que termina bien crea el parche sola. Para rehacerlo a mano:
+
 ```
 .venv\Scripts\python.exe traducir.py parche "trabajo\<carpeta del juego>"
 ```
 
-Crea `_traductor\<juego>_parche_spanish.zip` con la carpeta `game\tl\spanish` y el archivo
+Es `_traductor\<juego>_parche_spanish.zip` con la carpeta `game\tl\spanish` y el archivo
 que activa el idioma, más un `LEEME_traduccion.txt` con las instrucciones. Se descomprime
 sobre el juego original: no reemplaza ningún archivo, solo agrega. Sirve también con una
 traducción a medias (lo que falta sale en el idioma original).
