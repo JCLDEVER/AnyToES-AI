@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import os
+import re
 
 
 def plantilla(personajes):
@@ -76,7 +77,7 @@ def instrucciones(glosario, textos, quienes):
         if clave in quienes or p["nombre"] in todo:
             datos = []
             if not p.get("traducir_nombre"):
-                datos.append("el nombre no se traduce")
+                datos.append("el nombre no se traduce: escríbelo tal cual, \"%s\"" % p["nombre"])
             if p.get("genero") in ("m", "f"):
                 datos.append("es %s" % ("hombre" if p["genero"] == "m" else "mujer"))
             if p.get("trato"):
@@ -86,6 +87,43 @@ def instrucciones(glosario, textos, quienes):
         if original in todo:
             lineas.append("- \"%s\" se traduce siempre como \"%s\"." % (original, traduccion))
     return "\n".join(lineas)
+
+
+def _es_nombre_propio(nombre, original):
+    """¿`nombre` aparece en `original` como nombre propio y no como palabra común?
+    Un nombre de varias palabras ("Grim Reaper") siempre; uno de una palabra solo si va con
+    mayúscula a mitad de frase ("I saw Marlowe"; no "Nobody knows", que es palabra común)."""
+    palabras = re.findall(r"[^\W\d_]+", re.sub(r"\{[^{}]*\}|\[[^\[\]]*\]", " ", original))
+    # Frase En Mayúscula Cada Palabra ("I Am Picking Up Nobody!"): la mayúscula no dice nada.
+    titulo = len(palabras) >= 3 and sum(p[0].isupper() for p in palabras) >= 0.7 * len(palabras)
+    varias = " " in nombre.strip()
+    # Un nombre de varias palabras vale también en minúscula ("the grim reaper": hay
+    # personajes que escriben todo en minúsculas); uno de una palabra, no ("reaper").
+    for m in re.finditer(r"(?<![\w\[])%s(?![\w\]])" % re.escape(nombre), original,
+                         re.IGNORECASE if varias else 0):
+        if varias:
+            return True
+        if titulo:
+            continue
+        antes = original[:m.start()].rstrip(" \"'“‘")
+        if antes and (antes[-1].isalnum() or antes[-1] in ",;"):
+            return True
+    return False
+
+
+def fijos(glosario, original):
+    """Textos que la traducción de `original` debe llevar tal cual: los nombres de personajes
+    que no se traducen y la traducción de cada término del glosario que aparece."""
+    salida = []
+    for p in glosario.get("personajes", {}).values():
+        nombre = p.get("nombre") or ""
+        if (not p.get("traducir_nombre") and nombre.strip("? ") and "[" not in nombre
+                and _es_nombre_propio(nombre, original)):
+            salida.append(nombre)
+    for o, t in glosario.get("terminos", {}).items():
+        if o in original and t not in salida:
+            salida.append(t)
+    return salida
 
 
 def ruta_por_defecto(json_textos):

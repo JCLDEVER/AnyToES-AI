@@ -186,13 +186,23 @@ def _opcionales(codigos, original):
             if VAR_GENERO.match(c) and "/" + c not in original and c + "/" not in original}
 
 
-def _revisar(traducido, codigos, maximo, original=""):
+def _falta_fijo(traducido, fijos):
+    """El primer nombre/término fijo que no aparece en la traducción (sin importar
+    mayúsculas), o None."""
+    visible = marcas.MARCA.sub("", traducido).lower()
+    return next((f for f in fijos if f.lower() not in visible), None)
+
+
+def _revisar(traducido, codigos, maximo, original="", fijos=()):
     motivo = marcas.validar(traducido, codigos, _opcionales(codigos, original))
     if motivo:
         return motivo
     motivo = _dudosa(original, traducido, es_centro=True)
     if motivo:
         return motivo
+    falta = _falta_fijo(traducido, fijos)
+    if falta:
+        return "falta «%s»: es un nombre o término fijo, escríbelo tal cual" % falta
     if not PRIMERA_EN.search(original) and PRIMERA_ES.search(marcas.MARCA.sub("", traducido)):
         return ("cambió a primera persona (\"%s\"): el original no dice I/my/me; "
                 "traduce en segunda persona (tú)" % PRIMERA_ES.search(traducido).group(0))
@@ -277,6 +287,10 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         dudosa = (e.get("traduccion") is not None
                   and (_dudosa(e["original"], e["traduccion"]) is not None
                        or (con_genero and not str(e.get("concordancia", "")).startswith(CONCORDANCIA))))
+        # Nombres de personajes y términos fijos que una traducción vieja perdió
+        # ("Grim Reaper" -> "la Muerte").
+        if e.get("traduccion") is not None and not dudosa:
+            dudosa = _falta_fijo(e["traduccion"], glos.fijos(glosario, e["original"])) is not None
         previa = dudosa or bool(e.get("revisar"))
         if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
             e["traduccion"] = _abrir_preguntas(e["traduccion"], e["original"])
@@ -319,7 +333,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                                "firma": glos.firma_entrada(glosario, e["original"], e.get("quien")),
                                "codigos": codigos, "max": _limite(e, protegido), "tipo": e["tipo"],
                                "bordes": (borde_izq, borde_der), "nota": nota,
-                               "quien": glos.nombre_de(glosario, e.get("quien"))})
+                               "quien": glos.nombre_de(glosario, e.get("quien")),
+                               "fijos": glos.fijos(glosario, centro)})
         # Contexto: las 3 líneas anteriores del mismo archivo.
         i0 = indice[id(lote[0])]
         contexto = []
@@ -349,6 +364,9 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                           % " ".join("⟦%d⟧" % i for i in range(len(p["codigos"]))))
                 if opc:
                     pista += (" (%s se puede omitir)" % " ".join("⟦%d⟧" % i for i in sorted(opc)))
+            if p.get("fijos"):
+                pista += ("\n- Escribe tal cual, sin traducir: %s."
+                          % ", ".join("\"%s\"" % f for f in p["fijos"]))
             estilo = _pista_estilo(p["texto"])
             if estilo:
                 pista += "\n- " + estilo
@@ -463,7 +481,9 @@ def _por_partes(ia, p, instr):
     unido = _abrir_preguntas(unido, p["e"]["original"])
     izq, der = p["bordes"]
     final = izq + marcas.restaurar(unido, p["codigos"]).strip(" ") + der
-    return final if _dudosa(p["e"]["original"], final) is None else None
+    if _dudosa(p["e"]["original"], final) or _falta_fijo(final, p.get("fijos", ())):
+        return None
+    return final
 
 
 SALTO = re.compile(r" *\\n *")
@@ -510,7 +530,7 @@ def _consultar(ia, preparadas, instr, contexto, resultados, semilla=1):
     for p in preparadas:
         t = respuesta.get(p["id"])
         motivo = ("la IA no devolvió esta línea" if t is None
-                  else _revisar(t, p["codigos"], p["max"], p["e"]["original"]))
+                  else _revisar(t, p["codigos"], p["max"], p["e"]["original"], p.get("fijos", ())))
         if motivo:
             fallidas.append((p, motivo))
             continue
