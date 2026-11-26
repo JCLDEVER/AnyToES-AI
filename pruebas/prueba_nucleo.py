@@ -357,5 +357,66 @@ caso("--solo-revisar: no traduce lo nuevo", entradas[1]["traduccion"], None)
 caso("--solo-revisar: reintenta lo malo", entradas[2]["traduccion"], "Mala línea.")
 caso("--solo-revisar: deja lo bueno", entradas[0]["traduccion"], "Línea bien.")
 
+# --- términos frecuentes fijados antes de traducir
+from traductor import terminos  # noqa: E402
+txt = lambda o: {"tipo": "dialogo", "original": o}
+ents_t = ([txt("We went to the Soul Archive today, %d." % i) for i in range(6)]
+          + [txt("Death is near, %d." % i) for i in range(6)]
+          + [txt("I fear death, %d." % i) for i in range(4)]
+          + [txt("Ask Grim Reaper about it, %d." % i) for i in range(6)]
+          + [txt("Hey. Okay. Wow, %d." % i) for i in range(6)]
+          + [txt("A Nice Title Line Here %d" % i) for i in range(6)])
+cands = [t for t, _, _ in terminos.candidatos(ents_t, GLOSARIO)]
+caso("términos: nombre con mayúscula a mitad de frase", cands, ["Soul Archive"])
+
+
+class IATerminos:
+    def traducir_terminos(self, lista):
+        return {t: "Archivo de Almas" for t, _ in lista}
+
+
+g_t = {"protagonista": {"genero": "?"}, "personajes": {}, "terminos": {}}
+caso("términos: la IA fija la traducción",
+     terminos.proponer(ents_t, g_t, IATerminos()), [("Soul Archive", "Archivo de Almas")])
+caso("términos: no se vuelven a proponer", terminos.candidatos(ents_t, g_t), [])
+# Juego a medias: se usa la forma que ya llevan las traducciones, sin IA.
+FRASES_T = [("We went to the Soul Archive today", "Hoy fuimos al Archivo de Almas"),
+            ("Is the Soul Archive open", "¿Está abierto el Archivo de Almas"),
+            ("I hate the Soul Archive", "Odio el Archivo de Almas"),
+            ("The books in the Soul Archive are old", "Los libros del Archivo de Almas son viejos"),
+            ("Meet me at the Soul Archive", "Nos vemos en el Archivo de Almas")]
+hechas_t = ([{"tipo": "dialogo", "original": "%s, %d." % (o, i), "traduccion": "%s, %d." % (t, i)}
+             for i, (o, t) in enumerate(FRASES_T)]
+            + [{"tipo": "dialogo", "original": "Casper is here, %d. Hi, Casper." % i,
+                "traduccion": "Casper está aquí, %d. Hola, Casper." % i} for i in range(5)]
+            + [{"tipo": "dialogo", "original": "Other line %d here." % i,
+                "traduccion": "Otra línea %d de almas aquí." % i} for i in range(30)])
+g_t3 = {"protagonista": {"genero": "?"}, "personajes": {}, "terminos": {}}
+caso("términos: desde lo ya traducido (sin IA)",
+     sorted(terminos.proponer(hechas_t, g_t3, None)),
+     [("Casper", "Casper"), ("Soul Archive", "Archivo de Almas")])
+# Fijar un término no retraduce lo que ya lo traducía así (la huella no lleva términos).
+g_t2 = dict(g_t, terminos={})
+o_t = "We went to the Soul Archive today, 1."
+ya = [{"archivo": "a", "linea": 0, "id": "0", "tipo": "dialogo", "original": o_t,
+       "traduccion": "Fuimos al Archivo de Almas hoy, 1.", "firma": gl.firma_entrada(g_t2, o_t, None)},
+      {"archivo": "a", "linea": 1, "id": "1", "tipo": "dialogo", "original": o_t.replace("1.", "2."),
+       "traduccion": "Fuimos al Archivo del Alma hoy, 2.",
+       "firma": gl.firma_entrada(g_t2, o_t.replace("1.", "2."), None)}]
+nucleo.traducir({"entradas": ya}, g_t, Memoria(),
+                IAFalsa(lambda t, s: "Fuimos al Archivo de Almas hoy, 2."))
+caso("términos: lo que ya lo cumple se queda", ya[0]["traduccion"], "Fuimos al Archivo de Almas hoy, 1.")
+caso("términos: lo que no lo cumple se retraduce", ya[1]["traduccion"],
+     "Fuimos al Archivo de Almas hoy, 2.")
+viejo = [{"archivo": "a", "linea": 0, "id": "0", "tipo": "dialogo", "original": o_t,
+          "traduccion": "Fuimos al Archivo de Almas hoy, 1.",
+          "firma": gl.firma_entrada_v1(g_t, o_t, None)}]
+nucleo.traducir({"entradas": viejo}, g_t, Memoria(), IAFalsa(lambda t, s: "OTRA"))
+caso("términos: la huella vieja no cuenta los términos automáticos",
+     gl.firma_entrada_v1(g_t, o_t, None), gl.firma_entrada_v1(g_t2, o_t, None))
+caso("términos: huella vieja con el mismo glosario sigue al día",
+     (viejo[0]["traduccion"], viejo[0]["firma"]),
+     ("Fuimos al Archivo de Almas hoy, 1.", gl.firma_entrada(g_t, o_t, None)))
+
 print("\n%d fallos" % len(fallos) if fallos else "\nTodo OK")
 sys.exit(1 if fallos else 0)

@@ -457,6 +457,31 @@ def _preguntar_generos(g, entradas):
         p["genero"] = pedir("Género de %s" % p["nombre"], p["genero"])
 
 
+def _fijar_terminos(ruta_g, ruta_json, cliente):
+    """Términos que se repiten (lugares, objetos, nombres): se fija una traducción para cada
+    uno antes de traducir, y queda en el glosario. Cada término se propone una sola vez.
+    Las líneas de muestra que se traducen para decidir quedan traducidas en el JSON."""
+    from traductor import terminos
+    g = glosario.cargar(ruta_g)
+    datos = formato.cargar(ruta_json)
+
+    def traducir_muestras(muestras):
+        mem = Memoria(os.path.join(RAIZ, "memoria.sqlite"))
+        try:
+            nucleo.traducir({"entradas": muestras}, g, mem, cliente)
+        finally:
+            mem.cerrar()
+
+    agregados = terminos.proponer(datos["entradas"], g, cliente, traducir=traducir_muestras)
+    glosario.guardar(g, ruta_g)
+    formato.guardar(datos, ruta_json)
+    if agregados:
+        print("Términos que se repiten, con traducción fija en el glosario (cámbiala ahí si no "
+              "te gusta):")
+        for t, tr in agregados:
+            print("  %s -> %s" % (t, tr))
+
+
 def _nombre_juego(juego):
     """config.name del juego (para el acceso directo); si no, el nombre de la carpeta."""
     import re
@@ -667,6 +692,7 @@ def cmd_todo(a):
             g = glosario.plantilla(renpy.personajes(copia))
             _preguntar_generos(g, nuevos["entradas"])
             glosario.guardar(g, j_glos)
+    _fijar_terminos(j_glos, j_textos, cliente)
     print(j_glos, "(edítalo y vuelve a correr: solo se retraducen las líneas afectadas)")
 
     print("== 7/9 Traducir textos")

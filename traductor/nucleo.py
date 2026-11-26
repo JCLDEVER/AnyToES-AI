@@ -345,6 +345,10 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             continue
         # Firma por línea: solo la parte del glosario que afecta a esta línea.
         firma = glos.firma_entrada(glosario, e["original"], e.get("quien"))
+        # Traducida con la huella vieja (con términos) y el mismo glosario: está al día.
+        if e.get("firma") and e["firma"] != firma \
+                and e["firma"] == glos.firma_entrada_v1(glosario, e["original"], e.get("quien")):
+            e["firma"] = firma
         # "manual": traducción puesta a mano por el autor; nunca se reemplaza.
         if e.get("manual") and e.get("traduccion") is not None:
             # Decisión del autor: también a la memoria, para que otras corridas la respeten.
@@ -392,9 +396,13 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             resumen["sin_letras"] += 1
             continue
         guardada = memoria.buscar(e["original"], e["tipo"], firma)
+        if guardada is None:   # guardada con la huella vieja (con términos)
+            guardada = memoria.buscar(e["original"], e["tipo"],
+                                      glos.firma_entrada_v1(glosario, e["original"], e.get("quien")))
         if guardada is not None:
             guardada = _reponer_opcion(e["original"], guardada)
-        if guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None:
+        if (guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None
+                and _falta_fijo(guardada, glos.fijos(glosario, e["original"])) is None):
             e["traduccion"] = _minuscula_tras_variable(
                 _abrir_preguntas(guardada, e["original"]), e["original"])
             e["firma"] = firma

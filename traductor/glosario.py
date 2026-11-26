@@ -102,17 +102,33 @@ def firma(glosario):
 
 
 def firma_entrada(glosario, original, quien):
-    """Huella de la parte del glosario que afecta a UNA línea: protagonista, quién habla,
-    personajes y términos que aparecen en el texto. Si cambia otra parte del glosario,
-    esta línea no se vuelve a traducir."""
-    parte = {"protagonista": glosario.get("protagonista")}
-    pjs = glosario.get("personajes", {})
-    parte["personajes"] = {c: p for c, p in pjs.items()
-                           if c == quien or p.get("nombre", "\0") in original}
+    """Huella de la parte del glosario que afecta a UNA línea: protagonista, quién habla y
+    personajes que aparecen en el texto. Si cambia otra parte del glosario, esta línea no se
+    vuelve a traducir.
+    Los términos no van en la huella: se comprueban en el texto (la traducción debe llevar
+    la traducción fija de cada término que aparece; si no, se retraduce). Así, fijar un
+    término nuevo no retraduce las líneas que ya lo traducían así."""
+    crudo = json.dumps(_parte_firma(glosario, original, quien), ensure_ascii=False,
+                       sort_keys=True).encode("utf-8")
+    return "2" + hashlib.sha1(crudo).hexdigest()[:11]
+
+
+def firma_entrada_v1(glosario, original, quien):
+    """Huella vieja (con términos), solo para reconocer lo traducido antes del cambio.
+    Sin los términos fijados automáticamente ("terminos_vistos"): esos llegaron después."""
+    parte = _parte_firma(glosario, original, quien)
+    auto = set(glosario.get("terminos_vistos", []))
     parte["terminos"] = {o: t for o, t in glosario.get("terminos", {}).items()
-                         if aparece_termino(glosario, o, original)}
+                         if o not in auto and aparece_termino(glosario, o, original)}
     crudo = json.dumps(parte, ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha1(crudo).hexdigest()[:12]
+
+
+def _parte_firma(glosario, original, quien):
+    pjs = glosario.get("personajes", {})
+    return {"protagonista": glosario.get("protagonista"),
+            "personajes": {c: p for c, p in pjs.items()
+                           if c == quien or p.get("nombre", "\0") in original}}
 
 
 def nombre_de(glosario, quien):

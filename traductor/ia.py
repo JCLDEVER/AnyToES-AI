@@ -15,6 +15,8 @@ Reglas:
 - No agregues explicaciones, notas ni comillas extra.
 - Devuelve solo el JSON pedido."""
 
+SISTEMA_TERMINOS = """Eres un traductor profesional de videojuegos del {origen} al español latino neutro. Armas el glosario de un juego antes de traducirlo. Devuelve solo el JSON pedido."""
+
 
 class Ollama:
     def __init__(self, modelo="aya-expanse:8b", url="http://127.0.0.1:11434", origen="inglés"):
@@ -52,6 +54,27 @@ class Ollama:
         self.ultimo = {k: datos.get(k, 0) for k in ("load_duration", "prompt_eval_count",
                        "prompt_eval_duration", "eval_count", "eval_duration", "total_duration")}
         return datos["message"]["content"]
+
+    def traducir_terminos(self, terminos):
+        """terminos: [(término, [líneas de ejemplo])]. Devuelve {término: traducción fija}.
+        (Sin traducciones de ejemplo: un modelo chico copia trozos de ellas al término.)"""
+        claves = [t for t, _ in terminos]
+        esquema = {"type": "object", "properties": {t: {"type": "string"} for t in claves},
+                   "required": claves}
+        lista = "\n".join("- %s\n" % t + "\n".join("    ejemplo: %s" % o[:200] for o in ejemplos)
+                          for t, ejemplos in terminos)
+        pedido = (
+            "Estos términos se repiten en el juego. Da para cada uno UNA traducción al español "
+            "que se usará siempre, en todas las líneas.\n"
+            "- Nombres propios de personas, mascotas, marcas, empresas, programas o títulos de "
+            "obras (juegos, DLC, libros, canciones): déjalos EXACTAMENTE igual.\n"
+            "- Lugares, cargos, objetos y conceptos con nombre común: tradúcelos breve, con "
+            "mayúscula inicial como en el original.\n"
+            "Términos:\n%s\n\nResponde un objeto con cada término y SOLO su traducción." % lista)
+        mensajes = [{"role": "system", "content": SISTEMA_TERMINOS.format(origen=self.origen)},
+                    {"role": "user", "content": pedido}]
+        respuesta = json.loads(self._chat(mensajes, esquema))
+        return {t: v for t, v in respuesta.items() if t in claves and isinstance(v, str)}
 
     def traducir_lote(self, lineas, glosario_txt, contexto=None, semilla=1):
         """lineas: lista de dicts {id, quien, texto, max?}. Devuelve {id: traduccion}."""

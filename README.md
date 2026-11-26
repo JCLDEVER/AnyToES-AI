@@ -20,8 +20,11 @@ busca lo contrario: **traducir todo lo posible sin romper nada.**
 1. **Extraer**: saca el texto del juego a un formato común (JSON).
 2. **Proteger**: cambia los códigos del juego (`{i}`, `[nombre]`, `\n`, `%s`…) por marcas
    que la IA no puede tocar.
-3. **Traducir**: la IA traduce por lotes, con contexto, un glosario de personajes (género,
-   tú/usted) y una memoria que evita repetir trabajo.
+3. **Traducir**: antes de empezar, los nombres de lugares, objetos y títulos que se repiten
+   reciben una traducción fija en el glosario: la que el juego ya usa o, en un juego nuevo,
+   la que sale al traducir unas líneas de muestra. Después la IA traduce por lotes, con un
+   glosario de personajes (género, tú/usted) y una memoria que evita repetir trabajo. Como
+   contexto ve las 8 líneas anteriores con su traducción y las 2 siguientes.
 4. **Revisar**: valida cada línea (marcas, largo, persona gramatical, restos de la IA).
    En los botones con ancho conocido, mide la traducción en píxeles con la fuente del
    juego; si no cabe, pide una forma corta y, si hace falta, la abrevia.
@@ -160,6 +163,11 @@ del juego (`{i}`, `[nombre]`, `\n`…), se rechaza, y la consola te dice la fila
 La hoja **Coherencia** lista las palabras que la IA tradujo de varias formas (por ejemplo,
 "face" como "cara" y como "rostro"). Si quieres una sola, escríbela en **Fijar como**: al
 volver a correr se agrega al glosario y se retraducen solo esas líneas.
+
+Los términos fijados automáticamente se muestran en la consola y quedan en
+`glosario.json` → `terminos`. Si no te gusta uno, cámbialo ahí: se retraducen solo las líneas
+que lo usan. Cada término se propone una sola vez (`terminos_vistos`); si borras uno de
+`terminos`, no se vuelve a fijar.
 
 ### Deshacer
 
