@@ -151,6 +151,10 @@ verdes son correcciones tuyas. Cambia la columna **Traducción**, guarda y vuelv
 `traducir`. Tus correcciones nunca se reemplazan. Si una corrección borra o cambia un código
 del juego (`{i}`, `[nombre]`, `\n`…), se rechaza, y la consola te dice la fila y el motivo.
 
+La hoja **Coherencia** lista las palabras que la IA tradujo de varias formas (por ejemplo,
+"face" como "cara" y como "rostro"). Si quieres una sola, escríbela en **Fijar como**: al
+volver a correr se agrega al glosario y se retraducen solo esas líneas.
+
 ### Deshacer
 
 - **Volver al juego en inglés:** borra `game\traductor_idioma.rpy` en la copia.
