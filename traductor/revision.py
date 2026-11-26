@@ -27,6 +27,8 @@ def _estado(e):
         return "REVISAR: " + e["revisar"]
     if e.get("manual"):
         return "manual"
+    if e.get("concordancia"):
+        return "MIRAR concordancia (%s)" % e["concordancia"]
     return ""
 
 
@@ -37,6 +39,7 @@ def exportar(hojas, ruta):
     from openpyxl.utils import get_column_letter
     amarillo = PatternFill("solid", fgColor="FFF2B3")
     verde = PatternFill("solid", fgColor="D5F0D5")
+    naranja = PatternFill("solid", fgColor="FFD9B3")   # se inyectó; mirar la concordancia
     libro = Workbook()
     libro.remove(libro.active)
     for nombre, ruta_json in hojas:
@@ -50,7 +53,8 @@ def exportar(hojas, ruta):
                     e["tipo"], e.get("quien") or "", e["original"], e.get("traduccion") or "",
                     _estado(e)]
             h.append(fila)
-            relleno = amarillo if e.get("revisar") else verde if e.get("manual") else None
+            relleno = (amarillo if e.get("revisar") else verde if e.get("manual")
+                       else naranja if e.get("concordancia") and e.get("traduccion") else None)
             if relleno:
                 for celda in h[h.max_row]:
                     celda.fill = relleno

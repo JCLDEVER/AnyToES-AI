@@ -109,7 +109,8 @@ def cmd_glosario(a):
     print("Completa el género (m/f) del protagonista y de cada personaje.")
 
 
-def _traducir_json(ruta_json, ruta_g, cliente, lote=24, limite=None, archivo=None):
+def _traducir_json(ruta_json, ruta_g, cliente, lote=24, limite=None, archivo=None,
+                   solo_revisar=False):
     """Traduce un JSON con el núcleo (autoguardado tras cada lote). Devuelve el resumen."""
     datos = formato.cargar(ruta_json)
     g = glosario.cargar(ruta_g)
@@ -121,7 +122,8 @@ def _traducir_json(ruta_json, ruta_g, cliente, lote=24, limite=None, archivo=Non
 
     try:
         r = nucleo.traducir(datos, g, mem, cliente, tam_lote=lote, limite=limite,
-                            al_avanzar=avance, archivo=archivo)
+                            al_avanzar=avance, archivo=archivo,
+                            solo_revisar=solo_revisar)
     finally:
         formato.guardar(datos, ruta_json)
         mem.cerrar()
@@ -614,14 +616,14 @@ def cmd_todo(a):
     print(j_glos, "(edítalo y vuelve a correr: solo se retraducen las líneas afectadas)")
 
     print("== 7/9 Traducir textos")
-    _traducir_json(j_textos, j_glos, cliente, limite=a.limite)
-    if a.limite:
+    _traducir_json(j_textos, j_glos, cliente, limite=a.limite, solo_revisar=a.solo_revisar)
+    if a.limite or a.solo_revisar:
         # Por bloques: lo que falta queda en inglés y se traduce en la próxima corrida.
         faltan = sum(1 for e in formato.cargar(j_textos)["entradas"]
                      if e.get("traduccion") is None and not e.get("revisar"))
         if faltan:
-            print("Por bloques (--limite %d): faltan %d textos; quedan en inglés hasta la "
-                  "próxima corrida." % (a.limite, faltan))
+            print("Por bloques (--limite %s): faltan %d textos; quedan en inglés hasta la "
+                  "próxima corrida." % (a.limite or 0, faltan))
 
     # Foto de tl/ y del archivo de idioma: si lint encuentra errores nuevos, se vuelve aquí.
     foto = os.path.join(datos_dir, "_antes_de_inyectar")
@@ -713,6 +715,8 @@ def main():
     s.add_argument("--sin-imagenes", action="store_true")
     s.add_argument("--limite", type=int,
                    help="traducir como máximo N textos en esta corrida (por bloques)")
+    s.add_argument("--solo-revisar", action="store_true",
+                   help="no avanza: solo corrige lo ya traducido (líneas a revisar y las que no pasan las reglas actuales)")
     s.set_defaults(f=cmd_todo)
 
     s = sub.add_parser("exportar", help="crea _traductor/revision.xlsx para corregir a mano")

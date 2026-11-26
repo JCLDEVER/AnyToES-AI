@@ -40,7 +40,7 @@ def guardar(datos, ruta):
         f.write("\n")
 
 
-DEL_TRADUCTOR = ("traduccion", "firma", "revisar", "manual")
+DEL_TRADUCTOR = ("traduccion", "firma", "revisar", "manual", "concordancia")
 
 
 def combinar(nuevos, viejos):

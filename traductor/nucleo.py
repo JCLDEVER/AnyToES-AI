@@ -34,11 +34,73 @@ PRIMERA_ES = re.compile(r"\b(yo|mi|mis|mí|conmigo)\b", re.IGNORECASE)
 
 
 CHARLA = re.compile(r"(?i)traducci|translat")   # "Espero que estas traducciones sean de ayuda."
+# Español de España: el proyecto traduce a español latino neutro.
+VOSOTROS = re.compile(r"(?i)\b(vosotr[oa]s|vuestr[oa]s?|os|venid|\w+[áé]is)\b")
+# Paréntesis anchos (emoticones japoneses): la IA suele cambiarlos por los normales.
+ANCHOS = str.maketrans("（）［］", "()[]")
+
+# Palabras que elige el jugador y el juego guarda en una variable (store.she = __("she"),
+# store.girl = __("girl")…). Ren'Py traduce cada palabra suelta, sin la frase: la IA
+# elegía mal ("girl" -> "niña", "her" -> "suya"). Se usa una traducción fija, la que mejor
+# funciona sola y dentro de una frase. Los adjetivos, cuando se puede, son invariables.
+# El glosario ("terminos") puede cambiar cualquiera.
+GENERO = {
+    "she": "ella", "he": "él", "they": "elle",
+    "her": "ella", "him": "él", "them": "elle",
+    "his": "su", "their": "su", "hers": "suya", "theirs": "suyo",
+    "girl": "chica", "guy": "chico", "boy": "chico", "person": "persona",
+    "woman": "mujer", "man": "hombre", "women": "mujeres", "men": "hombres",
+    "people": "personas", "wife": "esposa", "husband": "esposo", "partner": "pareja",
+    "girlfriend": "novia", "boyfriend": "novio",
+    "female": "femenino", "male": "masculino", "nb": "no binario",
+    "pretty": "linda", "cute": "lindo", "beautiful": "hermosa", "handsome": "guapo",
+    "captivating": "cautivante", "divine": "sublime",
+}
+# Variables con una de esas palabras: [she] [her2] [Girl] [pet_her]…
+VAR_GENERO = re.compile(r"(?i)^\[(?:\w+_)?(%s)\d?(?:![a-z]+)?\]$" % "|".join(GENERO))
 
 
-def _dudosa(original, traducido):
+def _valor_genero(original, glosario):
+    """Traducción fija si el texto es SOLO una de las palabras de GENERO (con su mayúscula)."""
+    palabra = original.strip()
+    fijo = glosario.get("terminos", {}).get(palabra)
+    if fijo is not None and palabra.lower() in GENERO:
+        return fijo
+    t = GENERO.get(palabra.lower())
+    if t is None or not palabra.isalpha():
+        return None
+    return t[0].upper() + t[1:] if palabra[0].isupper() else t
+
+
+# Texto de la marca "concordancia". Si cambia la pista de género para la IA, cambia este
+# texto y las líneas marcadas con el anterior se retraducen con la pista nueva.
+CONCORDANCIA = "palabra del jugador: "
+
+
+def _marcar_concordancia(e, codigos):
+    """La línea lleva palabras del jugador: se inyecta, pero el Excel la muestra para que
+    el autor revise la concordancia (la IA no sabe si quedará femenino o masculino)."""
+    vars_ = [c for c in codigos if VAR_GENERO.match(c)]
+    if vars_:
+        e["concordancia"] = CONCORDANCIA + " ".join(vars_)
+
+
+def _nota_genero(codigos):
+    """Pista para la IA sobre las marcas que son palabras elegidas por el jugador."""
+    vars_ = ["⟦%d⟧ = %s" % (i, c) for i, c in enumerate(codigos) if VAR_GENERO.match(c)]
+    if not vars_:
+        return None
+    return ("%s: palabra que elige el jugador (pronombre o sustantivo; puede ser femenino, "
+            "masculino o neutro). La frase debe servir con cualquiera: sin artículo ni adjetivo "
+            "con género pegado a la marca. Si queda más natural, puedes omitir esa marca y usar "
+            "una forma neutra (\"a random ⟦0⟧\" -> \"alguien al azar\"; \"proud of ⟦0⟧\" -> "
+            "\"orgullo de esa persona\")" % ", ".join(vars_))
+
+
+def _dudosa(original, traducido, es_centro=False):
     """Fallas de contenido que también se buscan en lo ya traducido (corridas viejas):
-    la IA resumió/cortó un párrafo largo o agregó un comentario suyo."""
+    la IA resumió/cortó un párrafo largo o agregó un comentario suyo.
+    es_centro: `traducido` es solo el centro (sin los bordes que se pegan después)."""
     vo = len(marcas.CODIGO.sub("", original).strip())
     vt = len(marcas.MARCA.sub("", marcas.CODIGO.sub("", traducido)).strip())
     # El español casi nunca sale a menos de la mitad del inglés.
@@ -47,7 +109,42 @@ def _dudosa(original, traducido):
                 "texto; traduce TODO el texto, sin resumir" % (vt, vo))
     if CHARLA.search(traducido) and not CHARLA.search(original):
         return "agregó un comentario propio: devuelve solo la traducción del texto"
+    # "<" y ">" marcan las opciones en algunos juegos ("1. <Texto>"): ni perderlos ni sumarlos.
+    # (Al validar, la IA solo traduce el centro, sin los bordes "1. <" que se pegan después.)
+    vo_, vt_ = marcas.CODIGO.sub("", original), marcas.MARCA.sub("", marcas.CODIGO.sub("", traducido))
+    if es_centro:
+        vo_ = marcas.CODIGO.sub("", marcas.separar_bordes(original)[1])
+    for signo in "<>":
+        if vt_.count(signo) != vo_.count(signo):
+            return ("el original tiene %d «%s» y la traducción %d: copia los signos < > tal "
+                    "cual" % (vo_.count(signo), signo, vt_.count(signo)))
+    # Signos parecidos a las marcas ⟦0⟧: la IA a veces cambia "<" ">" por "⟨" "⟩".
+    raros = [c for c in "⟨⟩⟦⟧〈〉" if c in marcas.MARCA.sub("", traducido) and c not in original]
+    if raros:
+        return ("cambió un signo del original por «%s»: copia los signos < > tal cual"
+                % raros[0])
+    m = VOSOTROS.search(marcas.MARCA.sub(" ", marcas.CODIGO.sub(" ", traducido)))
+    if m and not VOSOTROS.search(original):
+        return ("usó «%s» (español de España): usa español latino, con «ustedes» o «tú»"
+                % m.group(0))
     return None
+
+
+OPCION = re.compile(r"^(\s*\d{1,2}\.\s*)<")
+
+
+def _reponer_opcion(original, traducido):
+    """Traducciones de antes de que "1. <" fuera borde: la IA se comía el "<" (y a veces el
+    número). Se repone sin volver a traducir ("Texto>" -> "1. <Texto>"). Solo si el borde
+    es únicamente "N. <" (sin códigos que se pudieran duplicar)."""
+    if not OPCION.match(original):
+        return traducido
+    izq = marcas.separar_bordes(original)[0]
+    if (traducido.startswith(izq) or not re.match(r"^\s*\d{1,2}\.\s*<\s*$", izq)
+            or traducido.count("<") >= original.count("<")):
+        return traducido
+    resto = re.sub(r"^\s*(?:\d{1,2}\.)?\s*<?\s*", "", traducido, count=1)
+    return izq + resto
 
 
 def _abrir_preguntas(texto, original):
@@ -82,11 +179,18 @@ def _abrir_preguntas(texto, original):
     return texto
 
 
+def _opcionales(codigos, original):
+    """Palabras del jugador que la IA puede omitir para que la frase quede neutra ("a random
+    [girl]" -> "alguien al azar"). No si van en una lista como "[she]/[her]"."""
+    return {i for i, c in enumerate(codigos)
+            if VAR_GENERO.match(c) and "/" + c not in original and c + "/" not in original}
+
+
 def _revisar(traducido, codigos, maximo, original=""):
-    motivo = marcas.validar(traducido, codigos)
+    motivo = marcas.validar(traducido, codigos, _opcionales(codigos, original))
     if motivo:
         return motivo
-    motivo = _dudosa(original, traducido)
+    motivo = _dudosa(original, traducido, es_centro=True)
     if motivo:
         return motivo
     if not PRIMERA_EN.search(original) and PRIMERA_ES.search(marcas.MARCA.sub("", traducido)):
@@ -94,9 +198,12 @@ def _revisar(traducido, codigos, maximo, original=""):
                 "traduce en segunda persona (tú)" % PRIMERA_ES.search(traducido).group(0))
     if not traducido.strip():
         return "traducción vacía"
-    limpio_o, limpio_t = marcas.CODIGO.sub("", original), marcas.MARCA.sub("", traducido)
-    for nombre, signos in (("comillas", '"“”«»'), ("paréntesis o corchetes", "()[]")):
-        if sum(limpio_t.count(c) for c in signos) > sum(limpio_o.count(c) for c in signos):
+    limpio_o = marcas.CODIGO.sub("", original).translate(ANCHOS)
+    limpio_t = marcas.MARCA.sub("", traducido).translate(ANCHOS)
+    # Comillas simples del original ('schools'): la IA puede pasarlas a dobles.
+    simples_o = len(re.findall(r"(?:(?<=\s)|^)['‘]|['’](?=[\s.,!?;:]|$)", limpio_o))
+    for nombre, signos, extra in (("comillas", '"“”«»', simples_o), ("paréntesis o corchetes", "()[]", 0)):
+        if sum(limpio_t.count(c) for c in signos) > sum(limpio_o.count(c) for c in signos) + extra:
             return "agregó %s que el original no tiene: devuelve solo la traducción" % nombre
     if (LETRAS.search(marcas.CODIGO.sub("", original))
             and not LETRAS.search(marcas.MARCA.sub("", traducido))):
@@ -125,8 +232,10 @@ def _lotes(pendientes, tam):
 
 
 def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=None, archivo=None,
-             paralelo=2):
+             paralelo=2, solo_revisar=False):
     """Llena "traduccion" en las entradas de datos. Devuelve un resumen.
+    solo_revisar: no traduce líneas nuevas; solo reintenta las que quedaron a revisar y las
+    ya traducidas que no pasan las reglas actuales (para corregir sin avanzar).
     paralelo: lotes enviados a la vez a la IA (Ollama los procesa juntos si tiene
     OLLAMA_NUM_PARALLEL >= 2; si no, igual ahorra el tiempo muerto entre lotes)."""
     from concurrent.futures import ThreadPoolExecutor
@@ -148,10 +257,27 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                 memoria.guardar(e["original"], e["tipo"], firma, e["traduccion"], "manual")
             resumen["ya_hechas"] += 1
             continue
+        # Palabra suelta que elige el jugador ("girl", "her"): traducción fija.
+        fija = _valor_genero(e["original"], glosario)
+        if fija is not None:
+            if e.get("traduccion") != fija:
+                e["traduccion"], e["firma"] = fija, firma
+                e.pop("revisar", None)
+                resumen["fijas"] = resumen.get("fijas", 0) + 1
+            else:
+                resumen["ya_hechas"] += 1
+            continue
         # Lo ya traducido (también lo de la memoria) se vuelve a revisar con las reglas de
         # contenido: si una corrida vieja dejó un párrafo cortado, se retraduce.
+        # Una línea con palabras del jugador ([girl]) traducida antes de que la IA recibiera
+        # la pista de género (sin "concordancia") también se retraduce.
+        if e.get("traduccion") is not None:
+            e["traduccion"] = _reponer_opcion(e["original"], e["traduccion"])
+        con_genero = any(VAR_GENERO.match(c) for c in marcas.CODIGO.findall(e["original"]))
         dudosa = (e.get("traduccion") is not None
-                  and _dudosa(e["original"], e["traduccion"]) is not None)
+                  and (_dudosa(e["original"], e["traduccion"]) is not None
+                       or (con_genero and not str(e.get("concordancia", "")).startswith(CONCORDANCIA))))
+        previa = dudosa or bool(e.get("revisar"))
         if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
             e["traduccion"] = _abrir_preguntas(e["traduccion"], e["original"])
             resumen["ya_hechas"] += 1
@@ -162,13 +288,19 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             resumen["sin_letras"] += 1
             continue
         guardada = memoria.buscar(e["original"], e["tipo"], firma)
+        if guardada is not None:
+            guardada = _reponer_opcion(e["original"], guardada)
         if guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None:
             e["traduccion"], e["firma"] = _abrir_preguntas(guardada, e["original"]), firma
+            if con_genero:
+                _marcar_concordancia(e, marcas.CODIGO.findall(e["original"]))
             resumen["memoria"] += 1
             continue
         clave = (e["original"], e["tipo"], firma)
         if clave in primeras:
             copias.append((e, primeras[clave]))
+            continue
+        if solo_revisar and not previa:
             continue
         primeras[clave] = e
         pendientes.append(e)
@@ -182,10 +314,11 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         for e in lote:
             borde_izq, centro, borde_der = marcas.separar_bordes(e["original"])
             protegido, codigos = marcas.proteger(centro)
+            nota = "; ".join(x for x in (e.get("nota"), _nota_genero(codigos)) if x) or None
             preparadas.append({"e": e, "id": str(len(preparadas)), "texto": protegido,
                                "firma": glos.firma_entrada(glosario, e["original"], e.get("quien")),
                                "codigos": codigos, "max": _limite(e, protegido), "tipo": e["tipo"],
-                               "bordes": (borde_izq, borde_der), "nota": e.get("nota"),
+                               "bordes": (borde_izq, borde_der), "nota": nota,
                                "quien": glos.nombre_de(glosario, e.get("quien"))})
         # Contexto: las 3 líneas anteriores del mismo archivo.
         i0 = indice[id(lote[0])]
@@ -211,8 +344,11 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             p["id"] = "0"
             pista = instr + "\n- Intento anterior falló: %s. Corrígelo." % motivo
             if p["codigos"]:
+                opc = _opcionales(p["codigos"], p["e"]["original"])
                 pista += ("\n- La traducción debe llevar exactamente estas marcas, en este orden: %s."
                           % " ".join("⟦%d⟧" % i for i in range(len(p["codigos"]))))
+                if opc:
+                    pista += (" (%s se puede omitir)" % " ".join("⟦%d⟧" % i for i in sorted(opc)))
             estilo = _pista_estilo(p["texto"])
             if estilo:
                 pista += "\n- " + estilo
@@ -222,19 +358,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                     break
                 motivo = otra[0][1]
             else:
-                # Último recurso: la IA suele comerse las marcas de cursiva/negrita de una
-                # palabra ("I {i}am{/i} the reaper") y los saltos de línea manuales (\n).
-                # Se pide la línea sin esas etiquetas (siempre se quitan en pares, así que
-                # no puede quedar una abierta) y sin los saltos, que después se vuelven a
-                # poner en la misma proporción del texto. Se pierde solo el énfasis; el
-                # resto de los códigos sigue exigido.
-                sin = _simplificar(p)
-                otra = []
-                if sin is None or _consultar(ia, [sin], instr, None, otra):
-                    resultados.append((p, None, motivo))
-                else:
-                    _, final, _ = otra[0]
-                    resultados.append((p, _poner_saltos(final, sin["saltos"]), None))
+                final = _ultimo_recurso(ia, p, instr, motivo)
+                resultados.append((p, final, None if final is not None else motivo))
         return resultados
 
     # Los resultados se aplican en el hilo principal y en orden (memoria y autoguardado).
@@ -247,6 +372,7 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                     resumen["revisar"] += 1
                     continue
                 e["traduccion"], e["firma"] = final, p["firma"]
+                _marcar_concordancia(e, p["codigos"])
                 memoria.guardar(e["original"], e["tipo"], p["firma"], final,
                                 getattr(ia, "modelo", None))
                 resumen["ia"] += 1
@@ -258,6 +384,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         if primera.get("traduccion") is not None:
             e["traduccion"], e["firma"] = primera["traduccion"], primera.get("firma")
             e.pop("revisar", None)
+            if primera.get("concordancia"):
+                e["concordancia"] = primera["concordancia"]
             resumen["memoria"] += 1
         elif primera.get("revisar"):
             e["traduccion"], e["revisar"] = None, primera["revisar"]
@@ -277,6 +405,65 @@ def _pista_estilo(protegido):
         return ""
     return " ".join("Pon %s y %s alrededor de la traducción de «%s»." % (a, c, b.strip())
                     for a, b, c in pares if b.strip())
+
+
+def _ultimo_recurso(ia, p, instr, motivo):
+    """Cuando los reintentos normales fallan. Devuelve la traducción final o None (a revisar).
+    Todas las salidas pasan por la misma validación; ninguna pone códigos que no estaban."""
+    otra = []
+    # 1. Botón o menú demasiado largo: un intento más, pidiendo abreviar.
+    if motivo.startswith("demasiado largo") and p["max"]:
+        pista = instr + ("\n- Es un botón: la traducción debe tener como MÁXIMO %d caracteres. "
+                         "Usa una forma corta o abreviada (por ejemplo, una sola palabra)."
+                         % p["max"])
+        if not _consultar(ia, [p], pista, None, otra, semilla=13):
+            return otra[0][1]
+        return None
+    # 2. La IA suele comerse las marcas de cursiva/negrita de una palabra ("I {i}am{/i} the
+    #    reaper") y los saltos de línea manuales (\n). Se pide la línea sin esas etiquetas
+    #    (siempre se quitan en pares, así que no puede quedar una abierta) y sin los saltos,
+    #    que después se vuelven a poner en la misma proporción del texto. Se pierde solo el
+    #    énfasis; el resto de los códigos sigue exigido.
+    sin = _simplificar(p)
+    if sin is not None and not _consultar(ia, [sin], instr, None, otra):
+        return _poner_saltos(otra[0][1], sin["saltos"])
+    # 3. Por partes: el texto entre códigos se traduce trozo por trozo y los códigos quedan
+    #    exactamente donde estaban ("Nope. {color=…}{i}Message not sent.{/i}{/color}").
+    return _por_partes(ia, p, instr)
+
+
+def _por_partes(ia, p, instr):
+    """Solo si cada trozo con letras tiene 3 palabras o más, o es una oración completa
+    (trozos sueltos como "rubs" en "[pet_She] rubs [pet_her] head" saldrían sin sentido)."""
+    piezas = marcas.MARCA.split(p["texto"])   # [texto, n, texto, n, texto…]
+    textos = piezas[0::2]
+    con_letras = [i for i, t in enumerate(textos) if LETRAS.search(t)]
+    # Un trozo corto vale si es una oración completa ("Nope. {color…}Message not sent.").
+    completo = lambda t: len(t.split()) >= 3 or t.strip()[-1:] in ".!?…"
+    if len(textos) < 2 or not con_letras or not all(completo(textos[i]) for i in con_letras):
+        return None
+    lineas = [{"id": str(i), "texto": textos[i].strip(), "tipo": p["tipo"], "quien": p.get("quien")}
+              for i in con_letras]
+    pista = instr + ("\n- Cada texto es un trozo de una misma frase (entre ellos hay formato del "
+                     "juego). Traduce cada trozo por separado, sin agregar nada.")
+    try:
+        respuesta = ia.traducir_lote(lineas, pista, None, semilla=1)
+    except Exception:
+        return None
+    for i in con_letras:
+        t = respuesta.get(str(i))
+        if t is None or _revisar(t, [], None, textos[i]):
+            return None
+        # Espacios de los bordes de cada trozo, tal cual el original.
+        izq = textos[i][:len(textos[i]) - len(textos[i].lstrip())]
+        der = textos[i][len(textos[i].rstrip()):]
+        textos[i] = izq + t.strip() + der
+    piezas[0::2] = textos
+    unido = "".join(t if k % 2 == 0 else "⟦%s⟧" % t for k, t in enumerate(piezas))
+    unido = _abrir_preguntas(unido, p["e"]["original"])
+    izq, der = p["bordes"]
+    final = izq + marcas.restaurar(unido, p["codigos"]).strip(" ") + der
+    return final if _dudosa(p["e"]["original"], final) is None else None
 
 
 SALTO = re.compile(r" *\\n *")

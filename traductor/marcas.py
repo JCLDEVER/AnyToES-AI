@@ -22,8 +22,14 @@ FLECHAS = r"[<>«»←→↑↓]"
 # Puntos suspensivos al inicio ("… What?"): la IA tiende a quedarse solo con ellos o a
 # borrarlos; se separan y se conservan tal cual.
 SUSPENSIVOS = r"…|\.\.\."
-BORDE_IZQ = re.compile(r"^(?:\s|%s|%s|%s)+" % (CODIGO.pattern, FLECHAS, SUSPENSIVOS))
-BORDE_DER = re.compile(r"(?:\s|%s|%s)+$" % (CODIGO.pattern, FLECHAS))
+# Número de opción antes de "<" ("1. <Texto>"): la IA se comía el "<" de casi todas.
+NUMERO_OPCION = r"\d{1,2}\.(?=\s*[<«])"
+BORDE_IZQ = re.compile(r"^(?:\s|%s|%s|%s|%s)+" % (CODIGO.pattern, NUMERO_OPCION, FLECHAS,
+                                                   SUSPENSIVOS))
+# Ícono: UNA letra con una fuente de símbolos ("{font=gui/starthings.ttf}a{/font}"). Al final
+# de una opción ("3. <Texto> {font=…}a{/font}") la IA perdía el ">" que va antes.
+ICONO = r"\{font=[^{}]*\}[^{}\s]\{/font\}"
+BORDE_DER = re.compile(r"(?:\s|%s|%s|%s)+$" % (ICONO, CODIGO.pattern, FLECHAS))
 
 
 def separar_bordes(texto):
@@ -65,10 +71,14 @@ def proteger(texto):
     return CODIGO.sub(cambiar, texto), codigos
 
 
-def validar(traducido, codigos):
-    """Devuelve None si las marcas están completas y en orden; si no, el motivo."""
+def validar(traducido, codigos, opcionales=()):
+    """Devuelve None si las marcas están completas y en orden; si no, el motivo.
+    `opcionales`: marcas que pueden faltar (nunca repetirse ni cambiar de orden)."""
     encontradas = [int(n) for n in MARCA.findall(traducido)]
     esperadas = list(range(len(codigos)))
+    if len(set(encontradas)) != len(encontradas) or not set(encontradas) <= set(esperadas):
+        return "marcas perdidas o repetidas (esperadas %s, llegaron %s)" % (esperadas, encontradas)
+    esperadas = [i for i in esperadas if i not in opcionales or i in encontradas]
     if sorted(encontradas) != esperadas:
         return "marcas perdidas o repetidas (esperadas %s, llegaron %s)" % (esperadas, encontradas)
     if encontradas != esperadas:
