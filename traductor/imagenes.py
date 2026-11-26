@@ -23,7 +23,9 @@ import re
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-DETECTOR = 2           # sube cuando la detección encuentra más casos (se vuelve a detectar)
+DETECTOR = 3           # sube cuando la detección encuentra más casos (se vuelve a detectar)
+# Formatos con transparencia que se pueden reescribir en el mismo formato, sin pérdida.
+EXTENSIONES = (".png", ".webp")
 TAM_MIN = 0.6          # el texto no puede quedar más chico que 60 % del original
 MARGEN_ANCHO = 1.8     # tope de ancho (la forma real de la figura es el límite principal)
 RADIO_BORRADO = 6      # px alrededor de las letras que se borran (sombra y brillo)
@@ -656,7 +658,7 @@ def detectar(archivos, fuentes, ignorar=()):
     Devuelve (grupos, avisos). grupos: lista de dicts para el JSON común."""
     por_grupo = {}
     for ruta in sorted(archivos):
-        if ruta.lower().endswith(".png") and not any(i in ruta for i in ignorar):
+        if ruta.lower().endswith(EXTENSIONES) and not any(i in ruta for i in ignorar):
             por_grupo.setdefault(grupo_de(ruta), []).append(ruta)
     grupos, avisos = [], []
     for g, rutas in sorted(por_grupo.items()):
@@ -691,4 +693,10 @@ def abrir(datos):
 
 def guardar(arr, ruta):
     os.makedirs(os.path.dirname(ruta), exist_ok=True)
-    Image.fromarray(arr, "RGBA").save(ruta, optimize=True)
+    img = Image.fromarray(arr, "RGBA")
+    if ruta.lower().endswith(".webp"):
+        # Sin pérdida y con el color exacto también bajo lo transparente: la imagen
+        # guardada es idéntica, píxel a píxel, a la que pasó la verificación.
+        img.save(ruta, lossless=True, exact=True, quality=100, method=6)
+    else:
+        img.save(ruta, optimize=True)

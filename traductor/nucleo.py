@@ -88,6 +88,22 @@ def _marcar_concordancia(e, codigos):
         e["concordancia"] = CONCORDANCIA + " ".join(vars_)
 
 
+def _bordes(original):
+    """separar_bordes, pero una palabra del jugador al borde ("[pet_Her] skin is…") va con
+    el centro: la IA tiene que armar la frase con ella (y recibe la pista de género). Al
+    borde, la IA traducía "skin is…" sola ("[pet_Her] la piel es…")."""
+    izq, centro, der = marcas.separar_bordes(original)
+    if not centro:
+        return izq, centro, der
+    m = re.search(r"(%s)(\s*)$" % marcas.VARIABLE, izq)
+    if m and VAR_GENERO.match(m.group(1)):
+        izq, centro = izq[:m.start()], izq[m.start():] + centro
+    m = re.match(r"(\s*)(%s)" % marcas.VARIABLE, der)
+    if m and VAR_GENERO.match(m.group(2)):
+        centro, der = centro + der[:m.end()], der[m.end():]
+    return izq, centro, der
+
+
 def _nota_genero(codigos):
     """Pista para la IA sobre las marcas que son palabras elegidas por el jugador."""
     vars_ = ["⟦%d⟧ = %s" % (i, c) for i, c in enumerate(codigos) if VAR_GENERO.match(c)]
@@ -134,6 +150,19 @@ def _dudosa(original, traducido, es_centro=False):
 
 
 OPCION = re.compile(r"^(\s*\d{1,2}\.\s*)<")
+# Variable al inicio y la primera letra que sigue.
+TRAS_VARIABLE = re.compile(r"^(%s) +([^\W\d_])" % marcas.VARIABLE)
+
+
+def _minuscula_tras_variable(texto, original):
+    """"[pet_name] rubs…" -> "[pet_name] Se frota…": la IA traduce el centro como si la
+    frase empezara ahí (la variable va al borde). Si en el original sigue minúscula, en la
+    traducción también ("[pet_name] se frota…"). Sin IA."""
+    o, t = TRAS_VARIABLE.match(original), TRAS_VARIABLE.match(texto)
+    if o and t and o.group(1) == t.group(1) and o.group(2).islower() and t.group(2).isupper():
+        i = t.start(2)
+        return texto[:i] + texto[i].lower() + texto[i + 1:]
+    return texto
 
 
 def _reponer_opcion(original, traducido):
@@ -304,7 +333,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         # "previa": ya se había trabajado (a revisar, dudosa, o traducida con otro glosario).
         previa = dudosa or bool(e.get("revisar")) or e.get("traduccion") is not None
         if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
-            e["traduccion"] = _abrir_preguntas(e["traduccion"], e["original"])
+            e["traduccion"] = _minuscula_tras_variable(
+                _abrir_preguntas(e["traduccion"], e["original"]), e["original"])
             resumen["ya_hechas"] += 1
             continue
         e.pop("revisar", None)
@@ -316,7 +346,9 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         if guardada is not None:
             guardada = _reponer_opcion(e["original"], guardada)
         if guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None:
-            e["traduccion"], e["firma"] = _abrir_preguntas(guardada, e["original"]), firma
+            e["traduccion"] = _minuscula_tras_variable(
+                _abrir_preguntas(guardada, e["original"]), e["original"])
+            e["firma"] = firma
             if con_genero:
                 _marcar_concordancia(e, marcas.CODIGO.findall(e["original"]))
             resumen["memoria"] += 1
@@ -337,7 +369,7 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
     def preparar(lote):
         preparadas = []
         for e in lote:
-            borde_izq, centro, borde_der = marcas.separar_bordes(e["original"])
+            borde_izq, centro, borde_der = _bordes(e["original"])
             protegido, codigos = marcas.proteger(centro)
             nota = "; ".join(x for x in (e.get("nota"), _nota_genero(codigos)) if x) or None
             preparadas.append({"e": e, "id": str(len(preparadas)), "texto": protegido,
@@ -402,7 +434,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                     resumen["revisar"] += 1
                     continue
                 e["traduccion"], e["firma"] = final, p["firma"]
-                _marcar_concordancia(e, p["codigos"])
+                # Con los códigos de TODA la línea (una palabra del jugador puede ir al borde).
+                _marcar_concordancia(e, marcas.CODIGO.findall(e["original"]))
                 memoria.guardar(e["original"], e["tipo"], p["firma"], final,
                                 getattr(ia, "modelo", None))
                 resumen["ia"] += 1
@@ -501,7 +534,8 @@ def _por_partes(ia, p, instr):
     unido = "".join(t if k % 2 == 0 else "⟦%s⟧" % t for k, t in enumerate(piezas))
     unido = _abrir_preguntas(unido, p["e"]["original"])
     izq, der = p["bordes"]
-    final = izq + marcas.restaurar(unido, p["codigos"]).strip(" ") + der
+    final = _minuscula_tras_variable(izq + marcas.restaurar(unido, p["codigos"]).strip(" ") + der,
+                                     p["e"]["original"])
     if _dudosa(p["e"]["original"], final) or _falta_fijo(final, p.get("fijos", ())):
         return None
     return final
@@ -570,7 +604,8 @@ def _armar(p, t):
     inicio/fin) tal cual el original."""
     t = _abrir_preguntas(t, p["e"]["original"])
     izq, der = p["bordes"]
-    return izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der
+    return _minuscula_tras_variable(izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der,
+                                    p["e"]["original"])
 
 
 # Botón que no cabe aunque la IA abrevió: formas cortas comunes de interfaz, sin IA.

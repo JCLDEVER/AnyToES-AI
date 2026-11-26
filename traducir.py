@@ -166,9 +166,9 @@ def _fuentes_juego(archivos, json_img):
 def cmd_imagenes_detectar(a):
     from traductor import imagenes
     salida = a.salida or os.path.join(RAIZ, "imagenes.json")
-    archivos = renpy.archivos_juego(a.juego, (".png", ".ttf", ".otf"))
+    archivos = renpy.archivos_juego(a.juego, imagenes.EXTENSIONES + (".ttf", ".otf"))
     fuentes = _fuentes_juego(archivos, salida)
-    pngs = {r: f for r, f in archivos.items() if r.lower().endswith(".png")}
+    pngs = {r: f for r, f in archivos.items() if r.lower().endswith(imagenes.EXTENSIONES)}
     grupos, avisos = imagenes.detectar(pngs, fuentes, ignorar=tuple(a.ignorar or ()))
     datos = formato.nuevo("renpy-imagenes", a.idioma, a.juego)
     datos["entradas"], datos["avisos"] = grupos, avisos
@@ -192,7 +192,7 @@ def cmd_imagenes_generar(a):
     datos = formato.cargar(a.json)
     juego = datos["juego"]
     carpeta = _carpeta_propuestas(a.json)
-    archivos = renpy.archivos_juego(juego, (".png", ".ttf", ".otf"))
+    archivos = renpy.archivos_juego(juego, imagenes.EXTENSIONES + (".ttf", ".otf"))
     fuentes = _fuentes_juego(archivos, a.json)
     if not fuentes:
         print("El juego no trae fuentes: no se pueden generar imágenes (se quedan las originales).")
@@ -247,7 +247,7 @@ def cmd_imagenes_aplicar(a):
     datos = formato.cargar(a.json)
     juego = datos["juego"]
     carpeta = _carpeta_propuestas(a.json)
-    archivos = renpy.archivos_juego(juego, (".png",))
+    archivos = renpy.archivos_juego(juego, imagenes.EXTENSIONES)
     tl = renpy.carpeta_tl(juego, datos["idioma"])
     copiadas, rechazadas = 0, 0
     sello = time.strftime("%Y%m%d_%H%M%S")
@@ -264,7 +264,7 @@ def cmd_imagenes_aplicar(a):
     for raiz, dirs, nombres in os.walk(carpeta):
         dirs[:] = [d for d in dirs if d != "_fuentes"]
         for n in nombres:
-            if not n.lower().endswith(".png") or n.startswith("_"):
+            if not n.lower().endswith(imagenes.EXTENSIONES) or n.startswith("_"):
                 continue
             ruta = os.path.join(raiz, n)
             rel = os.path.relpath(ruta, carpeta).replace("\\", "/")

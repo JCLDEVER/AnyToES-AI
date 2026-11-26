@@ -89,9 +89,26 @@ caso("muchos códigos: por partes",
 e = traducir(["[playername] rubs [pet_name] little head."], sin_marcas)
 caso("trozos sin sentido: a revisar", e[0]["traduccion"], None)
 e = traducir(["[pet_She] rubs [pet_her] head."],
-             # [pet_She] queda en el borde; la IA ve "rubs ⟦0⟧ head." y omite ⟦0⟧ = [pet_her]
-             lambda t, s: "frota su cabeza." if t == "rubs ⟦0⟧ head." else "pierde")
+             # [pet_She] va con el centro (es palabra del jugador); la IA omite ⟦1⟧ = [pet_her]
+             lambda t, s: "⟦0⟧ frota su cabeza." if t == "⟦0⟧ rubs ⟦1⟧ head." else "pierde")
 caso("palabra del jugador omitida: pasa", e[0]["traduccion"], "[pet_She] frota su cabeza.")
+caso("palabra del jugador al inicio: se marca la concordancia",
+     e[0].get("concordancia", "").startswith(nucleo.CONCORDANCIA), True)
+caso("palabra del jugador al borde va al centro",
+     nucleo._bordes("[pet_Her] skin is soft."), ("", "[pet_Her] skin is soft.", ""))
+caso("variable pegada a una palabra va al centro",
+     marcas.separar_bordes("[name]'s room."), ("", "[name]'s room.", ""))
+caso("mayúscula después de la variable inicial: se repara",
+     nucleo._minuscula_tras_variable("[pet_name] Se frota la cabeza.", "[pet_name] rubs her head."),
+     "[pet_name] se frota la cabeza.")
+caso("mayúscula en el original después de la variable: no se toca",
+     nucleo._minuscula_tras_variable("[name] Marlowe saluda.", "[name] Marlowe waves."),
+     "[name] Marlowe saluda.")
+e = traducir(["[pet_name] is still on your bed."], lambda t, s: "Aún está en tu cama.")
+caso("variable al borde: la traducción sigue en minúscula", e[0]["traduccion"],
+     "[pet_name] aún está en tu cama.")
+caso("variable suelta al borde sigue en el borde",
+     marcas.separar_bordes("[name] waves."), ("[name] ", "waves.", ""))
 e = traducir(["Room Decor"], lambda t, s: "Deco cuarto" if s == 13 else "Decoración de habitación",
              tipo="texto")
 caso("botón largo: intento extra abreviando", e[0]["traduccion"], "Deco cuarto")
@@ -168,6 +185,21 @@ screen prueba():
         return im.es_negrita(im.elegir_fuente([ARIAL], ["Installed:"], m, [caja])[0])
     caso("imagen: texto en negrita usa variante gruesa", elegida(2), True)
     caso("imagen: texto normal sigue normal", elegida(0), False)
+
+# --- imágenes .webp (el juego 2 trae 1894)
+import numpy as np  # noqa: E402
+import tempfile  # noqa: E402
+from traductor import imagenes as im  # noqa: E402
+caso("webp: se detecta", "gui/b_idle.webp".endswith(im.EXTENSIONES), True)
+caso("webp: estados agrupados", im.grupo_de("gui/b_hover.webp"), "gui/b.webp")
+rng = np.random.default_rng(1)
+arr = rng.integers(0, 256, (20, 30, 4), dtype=np.uint8)
+arr[:5, :, 3] = 0   # transparente con color debajo
+with tempfile.TemporaryDirectory() as tmp:
+    ruta = os.path.join(tmp, "x.webp")
+    im.guardar(arr, ruta)
+    with open(ruta, "rb") as f:
+        caso("webp: se guarda sin pérdida (píxel a píxel)", np.array_equal(im.abrir(f.read()), arr), True)
 
 # --- huella del juego original
 import traducir  # noqa: E402

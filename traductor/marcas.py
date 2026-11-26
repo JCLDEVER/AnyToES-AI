@@ -53,7 +53,19 @@ def separar_bordes(texto):
         if m.group(1) == "/" and re.search(r"\{%s\b" % re.escape(m.group(2)), centro):
             centro, der = centro + der[:m.end()], der[m.end():]
             break
+    # Una variable pegada a una palabra ("[name]'s", "[pet_She]'s so fluffy") es parte de
+    # la frase: va con el centro. Separada, la IA no la ve y la traducción queda pegada
+    # ("[pet_She]es tan esponjoso").
+    m = re.search(r"(?:%s)$" % VARIABLE, izq)
+    if m and re.match(r"[\w'’]", centro):
+        izq, centro = izq[:m.start()], izq[m.start():] + centro
+    m = re.match(VARIABLE, der)
+    if m and re.search(r"[\w'’]$", centro):
+        centro, der = centro + der[:m.end()], der[m.end():]
     return izq, centro, der
+
+
+VARIABLE = PATRONES[1]   # interpolación: [name] [pet_She] [respuesta[0]!t]
 
 
 # Etiqueta de texto de Ren'Py: {i} {/i} {color=#f00} -> grupos ("/" o "", nombre).
