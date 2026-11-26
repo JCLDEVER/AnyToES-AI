@@ -284,6 +284,32 @@ def _revisar(traducido, codigos, maximo, original="", fijos=(), ancho=None):
     return None
 
 
+# Contexto de cada lote (mismo archivo): las líneas anteriores, con su traducción si ya la
+# tienen (la IA sigue los mismos términos y el mismo tono), y las que siguen al lote (para
+# entender a qué responde la última línea).
+CONTEXTO_ANTES = 8
+CONTEXTO_DESPUES = 2
+CONTEXTO_LARGO = 300   # una línea de contexto muy larga se corta
+
+
+def _contexto(lote, entradas, indice, glosario):
+    def linea(e, con_traduccion):
+        q = glos.nombre_de(glosario, e.get("quien"))
+        texto = ("%s: " % q if q else "") + e["original"][:CONTEXTO_LARGO]
+        if con_traduccion and e.get("traduccion") and e["traduccion"] != e["original"]:
+            texto += "  →  " + e["traduccion"][:CONTEXTO_LARGO]
+        return texto
+
+    def sirve(e):
+        return (e["archivo"] == lote[0]["archivo"] and e.get("parte", "texto") == "texto"
+                and e["tipo"] in ("dialogo", "texto"))
+
+    i0, i1 = indice[id(lote[0])], indice[id(lote[-1])]
+    antes = [linea(e, True) for e in entradas[max(0, i0 - CONTEXTO_ANTES):i0] if sirve(e)]
+    despues = [linea(e, False) for e in entradas[i1 + 1:i1 + 1 + CONTEXTO_DESPUES] if sirve(e)]
+    return {"antes": antes, "despues": despues}
+
+
 def _clave_lote(e):
     # Las imágenes van juntas (cada una es su propio "archivo").
     return "__imagenes__" if e["tipo"] == "imagen" else e["archivo"]
@@ -402,16 +428,11 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                                "bordes": (borde_izq, borde_der), "nota": nota,
                                "quien": glos.nombre_de(glosario, e.get("quien")),
                                "fijos": glos.fijos(glosario, centro)})
-        # Contexto: las 3 líneas anteriores del mismo archivo.
-        i0 = indice[id(lote[0])]
-        contexto = []
-        for prev in entradas[max(0, i0 - 3):i0]:
-            if prev["archivo"] == lote[0]["archivo"]:
-                q = glos.nombre_de(glosario, prev.get("quien"))
-                contexto.append(("%s: " % q if q else "") + prev["original"])
+        contexto = _contexto(lote, entradas, indice, glosario)
         textos = [p["texto"] for p in preparadas]
         quienes = {p["e"].get("quien") for p in preparadas}
-        instr = glos.instrucciones(glosario, textos + contexto, quienes)
+        instr = glos.instrucciones(glosario, textos + contexto["antes"] + contexto["despues"],
+                                   quienes)
         return preparadas, instr, contexto
 
     def trabajar(prep):

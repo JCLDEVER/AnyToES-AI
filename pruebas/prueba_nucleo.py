@@ -257,6 +257,16 @@ sug = gl.sugerir_generos({"n": "Niall", "m": "Marlowe"}, [
 caso("género sugerido: hombre", sug["n"][0], "m")
 caso("género sugerido: vocativos no cuentan", sug["m"], ("?", 0, 0))
 
+# --- contexto del lote: anteriores con su traducción y las que siguen
+ents = [{"archivo": "a", "tipo": "dialogo", "original": "L%d" % i, "quien": None,
+         "traduccion": ("T%d" % i if i < 10 else None)} for i in range(14)]
+ents.insert(3, {"archivo": "a", "tipo": "nombre", "parte": "nombre", "original": "Boy",
+                "traduccion": None, "quien": None})
+ctx = nucleo._contexto(ents[11:13], ents, {id(e): i for i, e in enumerate(ents)}, GLOSARIO)
+caso("contexto: anteriores con su traducción", ctx["antes"][-2:], ["L8  →  T8", "L9  →  T9"])
+caso("contexto: sin nombres de personaje", any("Boy" in l for l in ctx["antes"]), False)
+caso("contexto: las que siguen al lote", ctx["despues"], ["L12", "L13"])
+
 # --- validación de contenido
 caso("frase cortada", nucleo._dudosa("The alchemist slowly dipped one set of fingertips into the water.",
                                      "Lo había hecho.") is not None, True)

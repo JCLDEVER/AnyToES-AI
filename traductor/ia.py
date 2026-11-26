@@ -66,8 +66,16 @@ class Ollama:
         partes = []
         if glosario_txt:
             partes.append("Glosario:\n" + glosario_txt)
-        if contexto:
-            partes.append("Contexto (líneas anteriores, NO las traduzcas):\n" + "\n".join(contexto))
+        # contexto: lista de líneas anteriores, o {"antes": [...], "despues": [...]}.
+        antes, despues = (contexto.get("antes"), contexto.get("despues")) \
+            if isinstance(contexto, dict) else (contexto, None)
+        if antes:
+            partes.append("Contexto: líneas anteriores (NO las traduzcas; si traen «→», esa es "
+                          "su traducción ya hecha: sigue los mismos términos y el mismo tono):\n"
+                          + "\n".join(antes))
+        if despues:
+            partes.append("Contexto: líneas que vienen DESPUÉS de los textos a traducir (NO las "
+                          "traduzcas):\n" + "\n".join(despues))
         entrada = []
         # Entrada con la MISMA forma que la salida ({"id": "texto"}); los datos de cada línea
         # van aparte en texto plano (si van dentro del JSON, la IA los copia en la respuesta).
