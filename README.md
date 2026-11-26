@@ -112,6 +112,14 @@ probar. Cada corrida sigue donde quedó la anterior:
 traducir "C:\ruta\al\juego" --limite 1000
 ```
 
+**Corregir sin avanzar:** cuando la herramienta mejora sus reglas, `--solo-revisar` vuelve a
+pasar lo ya traducido: reintenta las líneas que quedaron a revisar y las que no cumplen las
+reglas nuevas, sin traducir textos nuevos:
+
+```
+traducir "C:\ruta\al\juego" --solo-revisar
+```
+
 ### Compartir la traducción (parche)
 
 ```
