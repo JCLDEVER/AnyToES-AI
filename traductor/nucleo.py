@@ -28,12 +28,65 @@ def _limite(entrada, protegido):
     return max(visible + 10, int(math.ceil(visible * 1.8)))
 
 
-PRIMERA_EN = re.compile(r"\bI\b|\b(?i:me|my|mine|myself|we|us|our|ours)\b")
+# "i" en minúscula también cuenta: hay personajes que escriben todo en minúsculas.
+PRIMERA_EN = re.compile(r"\b(?i:i|me|my|mine|myself|we|us|our|ours)\b")
 PRIMERA_ES = re.compile(r"\b(yo|mi|mis|mí|conmigo)\b", re.IGNORECASE)
+
+
+CHARLA = re.compile(r"(?i)traducci|translat")   # "Espero que estas traducciones sean de ayuda."
+
+
+def _dudosa(original, traducido):
+    """Fallas de contenido que también se buscan en lo ya traducido (corridas viejas):
+    la IA resumió/cortó un párrafo largo o agregó un comentario suyo."""
+    vo = len(marcas.CODIGO.sub("", original).strip())
+    vt = len(marcas.MARCA.sub("", marcas.CODIGO.sub("", traducido)).strip())
+    # El español casi nunca sale a menos de la mitad del inglés.
+    if vo >= 40 and vt < 0.5 * vo:
+        return ("demasiado corta (%d caracteres para un original de %d): falta parte del "
+                "texto; traduce TODO el texto, sin resumir" % (vt, vo))
+    if CHARLA.search(traducido) and not CHARLA.search(original):
+        return "agregó un comentario propio: devuelve solo la traducción del texto"
+    return None
+
+
+def _abrir_preguntas(texto, original):
+    """Agrega el "¿" que falta al inicio de cada pregunta ("Eres de día?" -> "¿Eres de
+    día?"). La pregunta empieza después del último . ! ? … ¡; se saltan espacios, comillas
+    y códigos. Un salto \\n no corta la pregunta: en este juego parte frases a la mitad.
+    Solo si el original también pregunta."""
+    if "?" not in original or "?" not in texto:
+        return texto
+    codigo = set()
+    for patron in (marcas.CODIGO, marcas.MARCA):
+        for m in patron.finditer(texto):
+            codigo.update(range(m.start(), m.end()))
+    inserciones = []
+    for i, c in enumerate(texto):
+        if c != "?" or i in codigo:
+            continue
+        j = i - 1
+        while j >= 0 and texto[j] in ".…":   # "Para...?": esos puntos son de la pregunta
+            j -= 1
+        while j >= 0 and (j in codigo or texto[j] not in ".!?…¡¿"):
+            j -= 1
+        if j >= 0 and texto[j] == "¿":
+            continue   # ya tiene su ¿
+        k = j + 1
+        while k < i and (k in codigo or texto[k] in " \"'“”‘’«<(-—*"):
+            k += 1
+        if k < i:
+            inserciones.append(k)
+    for k in reversed(inserciones):
+        texto = texto[:k] + "¿" + texto[k:]
+    return texto
 
 
 def _revisar(traducido, codigos, maximo, original=""):
     motivo = marcas.validar(traducido, codigos)
+    if motivo:
+        return motivo
+    motivo = _dudosa(original, traducido)
     if motivo:
         return motivo
     if not PRIMERA_EN.search(original) and PRIMERA_ES.search(marcas.MARCA.sub("", traducido)):
@@ -95,7 +148,12 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                 memoria.guardar(e["original"], e["tipo"], firma, e["traduccion"], "manual")
             resumen["ya_hechas"] += 1
             continue
-        if e.get("traduccion") is not None and e.get("firma") == firma:
+        # Lo ya traducido (también lo de la memoria) se vuelve a revisar con las reglas de
+        # contenido: si una corrida vieja dejó un párrafo cortado, se retraduce.
+        dudosa = (e.get("traduccion") is not None
+                  and _dudosa(e["original"], e["traduccion"]) is not None)
+        if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
+            e["traduccion"] = _abrir_preguntas(e["traduccion"], e["original"])
             resumen["ya_hechas"] += 1
             continue
         e.pop("revisar", None)
@@ -104,8 +162,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             resumen["sin_letras"] += 1
             continue
         guardada = memoria.buscar(e["original"], e["tipo"], firma)
-        if guardada is not None:
-            e["traduccion"], e["firma"] = guardada, firma
+        if guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None:
+            e["traduccion"], e["firma"] = _abrir_preguntas(guardada, e["original"]), firma
             resumen["memoria"] += 1
             continue
         clave = (e["original"], e["tipo"], firma)
@@ -155,13 +213,28 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             if p["codigos"]:
                 pista += ("\n- La traducción debe llevar exactamente estas marcas, en este orden: %s."
                           % " ".join("⟦%d⟧" % i for i in range(len(p["codigos"]))))
+            estilo = _pista_estilo(p["texto"])
+            if estilo:
+                pista += "\n- " + estilo
             for semilla in (1, 7):
                 otra = _consultar(ia, [p], pista, None, resultados, semilla)
                 if not otra:
                     break
                 motivo = otra[0][1]
             else:
-                resultados.append((p, None, motivo))
+                # Último recurso: la IA suele comerse las marcas de cursiva/negrita de una
+                # palabra ("I {i}am{/i} the reaper") y los saltos de línea manuales (\n).
+                # Se pide la línea sin esas etiquetas (siempre se quitan en pares, así que
+                # no puede quedar una abierta) y sin los saltos, que después se vuelven a
+                # poner en la misma proporción del texto. Se pierde solo el énfasis; el
+                # resto de los códigos sigue exigido.
+                sin = _simplificar(p)
+                otra = []
+                if sin is None or _consultar(ia, [sin], instr, None, otra):
+                    resultados.append((p, None, motivo))
+                else:
+                    _, final, _ = otra[0]
+                    resultados.append((p, _poner_saltos(final, sin["saltos"]), None))
         return resultados
 
     # Los resultados se aplican en el hilo principal y en orden (memoria y autoguardado).
@@ -192,6 +265,54 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
     return resumen
 
 
+# Etiquetas de solo estilo: si se pierden, el texto se ve igual salvo el énfasis.
+ESTILO = re.compile(r"\{/?[ibus]\}")
+
+
+def _pista_estilo(protegido):
+    """Para el reintento: qué palabras van entre cada par de marcas (⟦0⟧am⟦1⟧ ->
+    'pon ⟦0⟧ y ⟦1⟧ alrededor de la traducción de «am»')."""
+    pares = re.findall(r"(⟦\d+⟧)([^⟦]{1,60})(⟦\d+⟧)", protegido)
+    if not pares:
+        return ""
+    return " ".join("Pon %s y %s alrededor de la traducción de «%s»." % (a, c, b.strip())
+                    for a, b, c in pares if b.strip())
+
+
+SALTO = re.compile(r" *\\n *")
+
+
+def _simplificar(p):
+    """Copia de la línea preparada sin las etiquetas {i} {b} {u} {s} (y sus cierres) y sin
+    los saltos \\n; "saltos" guarda dónde iba cada salto (fracción del largo, 0..1).
+    None si no tiene nada que quitar."""
+    centro = marcas.restaurar(p["texto"], p["codigos"])
+    limpio = ESTILO.sub("", centro)
+    saltos = [m.start() / max(1, len(limpio)) for m in SALTO.finditer(limpio)]
+    limpio = SALTO.sub(" ", limpio)
+    if limpio == centro or not LETRAS.search(limpio):
+        return None
+    protegido, codigos = marcas.proteger(limpio)
+    return dict(p, texto=protegido, codigos=codigos, id="0", saltos=saltos)
+
+
+def _poner_saltos(texto, saltos):
+    """Vuelve a poner cada salto \\n en el espacio más cercano a su misma proporción del
+    texto, nunca dentro de un código ({...} o [...]). Sin espacios libres, no se pone."""
+    if not saltos:
+        return texto
+    dentro = set()
+    for m in marcas.CODIGO.finditer(texto):
+        dentro.update(range(m.start(), m.end()))
+    libres = [i for i, c in enumerate(texto) if c == " " and i not in dentro]
+    elegidos = set()
+    for f in saltos:
+        opciones = [i for i in libres if i not in elegidos]
+        if opciones:
+            elegidos.add(min(opciones, key=lambda i: abs(i - f * len(texto))))
+    return "".join(" \\n" if i in elegidos else c for i, c in enumerate(texto))
+
+
 def _consultar(ia, preparadas, instr, contexto, resultados, semilla=1):
     """Pide un lote a la IA y valida. Agrega (p, final, None) a resultados; devuelve las fallidas."""
     try:
@@ -206,6 +327,7 @@ def _consultar(ia, preparadas, instr, contexto, resultados, semilla=1):
         if motivo:
             fallidas.append((p, motivo))
             continue
+        t = _abrir_preguntas(t, p["e"]["original"])
         # Bordes (espacios y códigos al inicio/fin) tal cual el original.
         izq, der = p["bordes"]
         resultados.append((p, izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der, None))

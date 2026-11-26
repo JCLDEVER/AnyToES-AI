@@ -15,6 +15,7 @@ Comandos sueltos:
   python traducir.py imagenes-aplicar  <imagenes.json>   (copia las propuestas a game/tl/<idioma>/)
   python traducir.py exportar <juego>   (crea _traductor/revision.xlsx; traducir lo hace solo al final)
   python traducir.py importar <juego>   (aplica revision.xlsx; traducir lo hace solo si lo guardaste)
+  python traducir.py parche <copia traducida> [-o parche.zip]  (zip para el juego original)
 """
 import argparse
 import filecmp
@@ -351,6 +352,60 @@ def cmd_importar(a):
     print("Vuelve a correr traducir \"%s\" para inyectar las correcciones." % a.juego)
 
 
+LEEME_PARCHE = """Traducción al español: {juego}
+{avance}
+
+INSTALAR
+1. Cierra el juego.
+2. Copia la carpeta "game" de este zip dentro de la carpeta del juego
+   (donde está el .exe). Si pregunta, acepta combinar las carpetas.
+3. Abre el juego: sale en español.
+
+QUITAR
+Borra el archivo game/traductor_idioma.rpy (y su .rpyc, si aparece): el juego vuelve
+al idioma original. Para quitarlo del todo, borra también game/tl/{idioma}.
+
+El parche no modifica ningún archivo original del juego: solo agrega archivos nuevos.
+"""
+
+
+def cmd_parche(a):
+    """Zip para aplicar la traducción sobre el juego ORIGINAL: game/tl/<idioma>/ (textos,
+    imágenes, archivos extra; con los .rpyc ya compilados por el motor del juego, por si
+    la carpeta del juego no deja escribir) + game/traductor_idioma.rpy. No lleva nada que
+    reemplace un archivo del juego."""
+    import zipfile
+    juego = os.path.abspath(a.juego)
+    tl = renpy.carpeta_tl(juego, a.idioma)
+    idioma_rpy = os.path.join(juego, "game", renpy.ARCHIVO_IDIOMA)
+    if not os.path.isdir(tl) or not os.path.exists(idioma_rpy):
+        print("No hay traducción terminada en %s (corre traducir primero)." % juego)
+        return 1
+    avance = ""
+    j_textos = os.path.join(juego, "_traductor", "textos.json")
+    if os.path.exists(j_textos):
+        entradas = formato.cargar(j_textos)["entradas"]
+        hechas = sum(1 for e in entradas if e.get("traduccion") is not None)
+        avance = "Traducido: %d de %d textos (%d %%); lo que falta sale en el original." % (
+            hechas, len(entradas), 100 * hechas // max(1, len(entradas)))
+    nombre = os.path.basename(juego.rstrip("\\/"))
+    destino = a.salida or os.path.join(juego, "_traductor", "%s_parche_%s.zip" % (nombre, a.idioma))
+    archivos = 0
+    with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED) as z:
+        for raiz, _, nombres in os.walk(tl):
+            for n in sorted(nombres):
+                ruta = os.path.join(raiz, n)
+                z.write(ruta, os.path.relpath(ruta, juego).replace("\\", "/"))
+                archivos += 1
+        z.write(idioma_rpy, "game/" + renpy.ARCHIVO_IDIOMA)
+        z.writestr("LEEME_traduccion.txt",
+                   LEEME_PARCHE.format(juego=nombre, avance=avance, idioma=a.idioma))
+    print("Parche: %s (%d archivos, %.1f MB)" % (destino, archivos + 2,
+                                                  os.path.getsize(destino) / 1e6))
+    if avance:
+        print(avance)
+
+
 # ------------------------------------------------------------ comando único (autónomo)
 
 def _preguntar_generos(g):
@@ -559,7 +614,14 @@ def cmd_todo(a):
     print(j_glos, "(edítalo y vuelve a correr: solo se retraducen las líneas afectadas)")
 
     print("== 7/9 Traducir textos")
-    _traducir_json(j_textos, j_glos, cliente)
+    _traducir_json(j_textos, j_glos, cliente, limite=a.limite)
+    if a.limite:
+        # Por bloques: lo que falta queda en inglés y se traduce en la próxima corrida.
+        faltan = sum(1 for e in formato.cargar(j_textos)["entradas"]
+                     if e.get("traduccion") is None and not e.get("revisar"))
+        if faltan:
+            print("Por bloques (--limite %d): faltan %d textos; quedan en inglés hasta la "
+                  "próxima corrida." % (a.limite, faltan))
 
     # Foto de tl/ y del archivo de idioma: si lint encuentra errores nuevos, se vuelve aquí.
     foto = os.path.join(datos_dir, "_antes_de_inyectar")
@@ -635,7 +697,7 @@ def main():
     # Atajo: `traducir.py "<juego>"` (sin subcomando) = comando único.
     comandos = {"extraer", "inyectar", "ida-y-vuelta", "lint", "glosario", "traducir",
                 "imagenes-detectar", "imagenes-generar", "imagenes-aplicar", "todo",
-                "exportar", "importar",
+                "exportar", "importar", "parche",
                 "-h", "--help"}
     if len(sys.argv) > 1 and sys.argv[1] not in comandos:
         sys.argv.insert(1, "todo")
@@ -649,11 +711,19 @@ def main():
     s.add_argument("--modelo", default="aya-expanse:8b")
     s.add_argument("--origen", default="inglés")
     s.add_argument("--sin-imagenes", action="store_true")
+    s.add_argument("--limite", type=int,
+                   help="traducir como máximo N textos en esta corrida (por bloques)")
     s.set_defaults(f=cmd_todo)
 
     s = sub.add_parser("exportar", help="crea _traductor/revision.xlsx para corregir a mano")
     s.add_argument("juego")
     s.set_defaults(f=cmd_exportar)
+
+    s = sub.add_parser("parche", help="zip para aplicar la traducción sobre el juego original")
+    s.add_argument("juego", help="la copia traducida (trabajo\\<juego>)")
+    s.add_argument("-o", "--salida")
+    s.add_argument("--idioma", default="spanish")
+    s.set_defaults(f=cmd_parche)
 
     s = sub.add_parser("importar", help="aplica las correcciones de _traductor/revision.xlsx")
     s.add_argument("juego")

@@ -217,6 +217,8 @@ def textos_python(juego):
     salida = []
     vistas = set()
     for rel, leer in sorted(fuentes(juego).items()):
+        if _es_tl(rel):
+            continue
         texto = leer().decode("utf-8", "replace")
         for m in ENTRADA.finditer(texto):
             var, pregunta, resto = m.group(1), m.group(3), m.group(4)
@@ -523,6 +525,9 @@ def desempacar_scripts(juego):
             f.write(leer())
         sacados += 1
     fuentes = {r.rsplit(".", 1)[0] for r in archivos_juego(juego, (".rpy",))}
+    # Ren'Py 8: "x_ren.py" también es fuente y se compila a "x.rpyc". Ese .rpyc no se
+    # decompila: un x.rpy al lado del x_ren.py hace que el juego no arranque ("conflict").
+    fuentes |= {r[:-len("_ren.py")] for r in archivos_juego(juego, ("_ren.py",))}
     solo_compilados = sorted(r for r in archivos_juego(juego, (".rpyc",))
                              if r.rsplit(".", 1)[0] not in fuentes)
     return sacados, solo_compilados
@@ -538,6 +543,12 @@ LANZADOR_UNRPYC = os.path.join(PROYECTO, "traductor", "unrpyc_lanzador.py")
 def carpeta_fuentes(juego):
     """Scripts decompilados (FUERA de game/: el juego sigue usando sus .rpyc originales)."""
     return os.path.join(juego, "_traductor_fuentes")
+
+
+def _es_tl(rel):
+    """Archivo de una traducción que el juego ya trae (game/tl/<idioma>/..., o una
+    carpeta tl/ dentro de otra, como 3D/tl/chinese/): no es texto original."""
+    return "tl" in rel.replace("\\", "/").split("/")[:-1]
 
 
 def fuentes(juego):
@@ -674,9 +685,23 @@ def activar_idioma(juego, idioma):
 def personajes(juego):
     """Lee los `define x = Character("Nombre")` del juego. Para DynamicCharacter("var")
     toma el último valor asignado a esa variable que no sea "???"."""
-    texto = "".join(leer().decode("utf-8-sig", "replace") for _, leer in sorted(fuentes(juego).items()))
+    texto = "".join(leer().decode("utf-8-sig", "replace") for rel, leer in sorted(fuentes(juego).items())
+                    if not _es_tl(rel))
     salida = {}
-    for clave, nombre in re.findall(r'define\s+(\w+)\s*=\s*Character\(\s*"([^"]*)"', texto):
+    for clave, nombre in re.findall(
+            r'(?:define|default)\s+(\w+)\s*=\s*Character\(\s*(?:__?\(\s*)?"([^"]*)"', texto):
+        var = re.match(r'^\[(\w+)(?:![a-z]+)?\]$', nombre)
+        if var:
+            # Nombre en una variable ("[grim_reaper_name!t]"): se toma su valor inicial.
+            # Si el jugador la escribe (input), es el protagonista: no va como personaje.
+            v = re.escape(var.group(1))
+            if re.search(r'''VariableInputValue\(\s*["']%s["']|\b%s\s*=\s*renpy\.input''' % (v, v), texto):
+                continue
+            valores = [x for x in re.findall(
+                r'(?:define|default)\s+%s\s*=\s*(?:__?\(\s*)?"([^"]*)"' % v, texto) if x.strip("?")]
+            if not valores:
+                continue
+            nombre = valores[-1]
         salida[clave] = nombre
     for clave, var in re.findall(r'define\s+(\w+)\s*=\s*DynamicCharacter\(\s*"(\w+)"', texto):
         valores = [v for v in re.findall(r'\b%s\s*=\s*"([^"]*)"' % re.escape(var), texto)

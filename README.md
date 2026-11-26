@@ -104,6 +104,25 @@ desde el menú Inicio.
 
 Si se corta a mitad de camino, vuelve a correr el mismo comando: retoma donde quedó.
 
+**Por bloques:** un juego grande puede tardar más de una hora. Con `--limite` se traducen
+solo N textos por corrida; el resto queda en el idioma original y el juego ya se puede
+probar. Cada corrida sigue donde quedó la anterior:
+
+```
+traducir "C:\ruta\al\juego" --limite 1000
+```
+
+### Compartir la traducción (parche)
+
+```
+.venv\Scripts\python.exe traducir.py parche "trabajo\<carpeta del juego>"
+```
+
+Crea `_traductor\<juego>_parche_spanish.zip` con la carpeta `game\tl\spanish` y el archivo
+que activa el idioma, más un `LEEME_traduccion.txt` con las instrucciones. Se descomprime
+sobre el juego original: no reemplaza ningún archivo, solo agrega. Sirve también con una
+traducción a medias (lo que falta sale en el idioma original).
+
 ### Dónde queda todo
 
 La copia traducida queda en `trabajo\<carpeta del juego>`. Dentro:

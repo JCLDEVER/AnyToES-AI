@@ -9,7 +9,7 @@ import re
 # Códigos que no se traducen nunca (orden: lo más largo/específico primero).
 PATRONES = [
     r"\{[^{}]*\}",            # etiquetas de texto: {i} {/i} {w} {color=#f00} {#month}
-    r"\[[^\[\]]*\]",          # interpolación: [name] [text]
+    r"\[(?:[^\[\]]|\[[^\[\]]*\])*\]",  # interpolación: [name] [text] [respuesta[0]!t]
     r"\\[nt\"'\\]",           # escapes: \n \t \" \' \\
     r"%\([A-Za-z_]\w*\)[sdif]|%[sdif%]",  # formato: %(name)s %s %d %%
 ]
