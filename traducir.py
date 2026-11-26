@@ -636,10 +636,13 @@ def cmd_todo(a):
                 return 1
             print("Verificado: los %d diálogos del juego original tienen su bloque en tl/." % r[0])
     renpy.asegurar_plantilla(copia, a.idioma)
-    preguntas = renpy.asegurar_extra(copia, a.idioma)
+    preguntas, de_pantalla = renpy.asegurar_extra(copia, a.idioma)
     if preguntas:
         print("Textos escritos en Python sin _() (renpy.input): %d pregunta(s) -> %s"
               % (preguntas, renpy.ARCHIVO_EXTRA))
+    if de_pantalla:
+        print("Textos de pantalla sin _() (el motor no los pone en tl/): %d -> %s"
+              % (de_pantalla, renpy.ARCHIVO_EXTRA))
     if not os.path.exists(lint_base):   # avisos que el juego ya trae (no son nuestros)
         _, salida = renpy.correr_motor(copia, "lint")
         with open(lint_base, "w", encoding="utf-8") as f:

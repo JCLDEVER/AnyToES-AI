@@ -130,6 +130,8 @@ if os.path.exists(ARIAL):
     caso("cabe en píxeles", medida.no_cabe("Encendido", ancho), None)
     caso("no cabe en píxeles", medida.no_cabe("Encendido siempre", ancho) is not None, True)
     caso("códigos no ocupan lugar", medida.no_cabe("{b}Encendido{/b}", ancho), None)
+    caso("salto \\n protegido parte la línea al medir",
+         nucleo._revisar("Encendido ⟦0⟧Encendido", ["\\n"], None, "On \\nOn", (), ancho), None)
 
     def con_ancho(original, traduccion, responder):
         es = [{"archivo": "a", "linea": 0, "id": "0", "tipo": "texto", "original": original,
@@ -201,6 +203,39 @@ with tempfile.TemporaryDirectory() as tmp:
     with open(ruta, "rb") as f:
         caso("webp: se guarda sin pérdida (píxel a píxel)", np.array_equal(im.abrir(f.read()), arr), True)
 
+# --- textos de pantalla sin _() (Ren'Py los traduce al mostrarlos)
+from traductor.motores import renpy as rp  # noqa: E402
+PANT = '''screen lingo():
+    text "Rules" size 40
+    textbutton "Play again" action Function(g)
+    text "7:55PM"
+    text "6/11/20XX"
+    text "https://www.site.com"
+    text "(" + who + ")"
+    text "[playername]"
+    textbutton "x" action Hide("lingo")
+    text "{font=gui/a.ttf}日本語{/font}"
+    text "Púca, gifti3, Maelstrom Voice, Shy"
+    text "Rules"
+screen _editor():
+    text "Start"
+screen credits():
+    text "{b}Developed by{/b}"
+    text "Kia"
+    text "Ravenlilli and Shii, The Muffin Man"
+    text "This game is dedicated to our beautiful cat."
+label inicio:
+    $ renpy.notify("Saved!")
+'''
+_viejo = rp.fuentes
+rp.fuentes = lambda juego: {"lingo.rpy": lambda: PANT.encode("utf-8")}
+try:
+    caso("pantalla: solo textos visibles con palabras", rp.textos_pantalla("x"),
+         [("Rules", "lingo"), ("Play again", "lingo"), ("{b}Developed by{/b}", "credits"),
+          ("This game is dedicated to our beautiful cat.", "credits"), ("Saved!", "lingo")])
+finally:
+    rp.fuentes = _viejo
+
 # --- huella del juego original
 import traducir  # noqa: E402
 caso("huella: .rpyc con su _ren.py no cuenta",
@@ -241,6 +276,18 @@ caso("'i' minúscula es primera persona",
 # --- reparaciones sin IA
 caso("¿ de apertura", nucleo._abrir_preguntas("Bueno... quieres venir?", "x?"), "Bueno... ¿quieres venir?")
 caso("¿ con puntos suspensivos", nucleo._abrir_preguntas("Para...?", "x?"), "¿Para...?")
+caso("¡ de apertura", nucleo._abrir_preguntas("Ayúdanos a financiar el DLC!", "Help us!"),
+     "¡Ayúdanos a financiar el DLC!")
+caso("¡ no se suma en ?!", nucleo._abrir_preguntas("¿Qué?!", "What?!"), "¿Qué?!")
+caso("¡ con dos frases", nucleo._abrir_preguntas("Hola. Basta ya!!", "Hi. Stop!!"),
+     "Hola. ¡Basta ya!!")
+caso("variable renombrada por la IA",
+     nucleo._dudosa("[playername]: [day1_flag1_response[0]!t]",
+                    "[playername]: [respuesta_bandera1_día1[0]!t]") is not None, True)
+caso("variable perdida", nucleo._dudosa("Hi [name], how are you?", "Hola, ¿cómo estás?") is not None,
+     True)
+caso("énfasis perdido por el último recurso: se acepta",
+     nucleo._dudosa("I {i}am{/i} the reaper.", "Yo soy el segador."), None)
 caso("¿ con \\n a mitad de frase",
      nucleo._abrir_preguntas("Por qué te \\nmolestaste?", "x?"), "¿Por qué te \\nmolestaste?")
 caso("opción sin '1. <'", nucleo._reponer_opcion("2. <My wrist?>", "¿Mi muñeca?>"), "2. <¿Mi muñeca?>")

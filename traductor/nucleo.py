@@ -3,6 +3,7 @@
 Regla de seguridad: una línea que no pasa la revisión nunca recibe traducción
 (se queda en el idioma original) y se marca con "revisar": "<motivo>".
 """
+import collections
 import math
 import re
 
@@ -138,6 +139,20 @@ def _dudosa(original, traducido, es_centro=False):
             return ("el original tiene %d «%s» y la traducción %d: copia los signos < > tal "
                     "cual" % (vo_.count(signo), signo, vt_.count(signo)))
     # Signos parecidos a las marcas ⟦0⟧: la IA a veces cambia "<" ">" por "⟨" "⟩".
+    # Códigos: ninguno nuevo o cambiado ("[day1_flag1_response[0]!t]" ->
+    # "[respuesta_bandera1_día1[0]!t]": esa variable no existe y el juego se cae al mostrar
+    # la línea) y ninguna variable perdida (salvo palabras del jugador, que pueden omitirse).
+    # Las etiquetas de estilo ({i}, \n) sí pueden faltar (último recurso, _simplificar).
+    if not es_centro:
+        o_cod = collections.Counter(marcas.CODIGO.findall(original))
+        t_cod = collections.Counter(marcas.CODIGO.findall(traducido))
+        nuevo = next(iter(t_cod - o_cod), None)
+        if nuevo:
+            return "cambió o agregó el código «%s»: copia los códigos tal cual" % nuevo
+        perdida = next((c for c in o_cod - t_cod
+                        if c.startswith("[") and not VAR_GENERO.match(c)), None)
+        if perdida:
+            return "falta la variable «%s»: cópiala tal cual" % perdida
     raros = [c for c in "⟨⟩⟦⟧〈〉" if c in marcas.MARCA.sub("", traducido) and c not in original]
     if raros:
         return ("cambió un signo del original por «%s»: copia los signos < > tal cual"
@@ -180,11 +195,18 @@ def _reponer_opcion(original, traducido):
 
 
 def _abrir_preguntas(texto, original):
-    """Agrega el "¿" que falta al inicio de cada pregunta ("Eres de día?" -> "¿Eres de
-    día?"). La pregunta empieza después del último . ! ? … ¡; se saltan espacios, comillas
-    y códigos. Un salto \\n no corta la pregunta: en este juego parte frases a la mitad.
-    Solo si el original también pregunta."""
-    if "?" not in original or "?" not in texto:
+    """Agrega el "¿" y el "¡" que faltan al inicio de cada pregunta y exclamación ("Eres de
+    día?" -> "¿Eres de día?", "Ayúdanos!" -> "¡Ayúdanos!")."""
+    for cierre, apertura in (("?", "¿"), ("!", "¡")):
+        texto = _abrir(texto, original, cierre, apertura)
+    return texto
+
+
+def _abrir(texto, original, cierre, apertura):
+    """La frase empieza después del último . ! ? … ¡ ¿; se saltan espacios, comillas y
+    códigos. Un salto \\n no corta la frase: en este juego parte frases a la mitad. Solo si
+    el original también lleva ese signo. "¿Qué?!" no suma un "¡" (el "!" va pegado al "?")."""
+    if cierre not in original or cierre not in texto:
         return texto
     codigo = set()
     for patron in (marcas.CODIGO, marcas.MARCA):
@@ -192,22 +214,22 @@ def _abrir_preguntas(texto, original):
             codigo.update(range(m.start(), m.end()))
     inserciones = []
     for i, c in enumerate(texto):
-        if c != "?" or i in codigo:
+        if c != cierre or i in codigo:
             continue
         j = i - 1
-        while j >= 0 and texto[j] in ".…":   # "Para...?": esos puntos son de la pregunta
+        while j >= 0 and texto[j] in ".…":   # "Para...?": esos puntos son de la frase
             j -= 1
         while j >= 0 and (j in codigo or texto[j] not in ".!?…¡¿"):
             j -= 1
-        if j >= 0 and texto[j] == "¿":
-            continue   # ya tiene su ¿
+        if j >= 0 and texto[j] == apertura:
+            continue   # ya tiene su ¿ o ¡
         k = j + 1
         while k < i and (k in codigo or texto[k] in " \"'“”‘’«<(-—*"):
             k += 1
         if k < i:
             inserciones.append(k)
     for k in reversed(inserciones):
-        texto = texto[:k] + "¿" + texto[k:]
+        texto = texto[:k] + apertura + texto[k:]
     return texto
 
 
@@ -254,7 +276,8 @@ def _revisar(traducido, codigos, maximo, original="", fijos=(), ancho=None):
         return ("demasiado largo: «%s» tiene %d caracteres y el máximo es %d; usa una forma "
                 "más corta" % (marcas.MARCA.sub("", traducido),
                                len(marcas.MARCA.sub("", traducido)), maximo))
-    no_cabe = medida.no_cabe(traducido, ancho) if ancho else None
+    # Con los códigos restaurados: un \n (marca ⟦0⟧) parte la línea al medir.
+    no_cabe = medida.no_cabe(marcas.restaurar(traducido, codigos), ancho) if ancho else None
     if no_cabe:
         return ("demasiado largo: «%s» no cabe en el botón (ocupa %d px y caben %d); usa una "
                 "forma más corta" % (marcas.MARCA.sub("", traducido), no_cabe[0], no_cabe[1]))
@@ -479,8 +502,9 @@ def _ultimo_recurso(ia, p, instr, motivo):
     if motivo.startswith("demasiado largo") and (p["max"] or p.get("ancho")):
         maximo = p["max"]
         if p.get("ancho"):   # caracteres que caben, aproximado desde el original
-            ocupa = medida.ancho_px(p["texto"], p["ancho"]["fuente"], p["ancho"]["tam"]) or 1
-            maximo = max(1, int(len("".join(medida.visible(p["texto"])))
+            centro = marcas.restaurar(p["texto"], p["codigos"])
+            ocupa = medida.ancho_px(centro, p["ancho"]["fuente"], p["ancho"]["tam"]) or 1
+            maximo = max(1, int(max(len(l) for l in medida.visible(centro))
                                 * p["ancho"]["px"] / ocupa))
         pista = instr + ("\n- Es un botón: la traducción debe tener como MÁXIMO %d caracteres. "
                          "Usa una forma corta o abreviada (por ejemplo, una sola palabra)."

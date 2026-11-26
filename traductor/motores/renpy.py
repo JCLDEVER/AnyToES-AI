@@ -19,6 +19,7 @@ import shutil
 import time
 
 from .. import formato
+from .. import marcas
 
 # Literal de cadena de Ren'Py entre comillas dobles (respeta \" y \\).
 CADENA = re.compile(r'"((?:[^"\\]|\\.)*)"')
@@ -190,6 +191,9 @@ def extraer(juego, idioma="spanish"):
                 e["largo_libre"] = True
             if rel == ARCHIVO_EXTRA and n >= 2 and lineas[n - 2].strip() == MARCA_CLAVE:
                 e["nota"] = NOTA_CLAVE
+            if (rel == ARCHIVO_EXTRA and n >= 2
+                    and lineas[n - 2].strip().startswith(MARCA_PANTALLA.strip())):
+                e["nota"] = NOTA_PANTALLA % lineas[n - 2].strip()[len(MARCA_PANTALLA.strip()):].strip()
             datos["entradas"].append(e)
     # Botones y rótulos con ancho conocido: la traducción debe caber en píxeles.
     medidas = anchos_pantallas(juego)
@@ -258,10 +262,84 @@ def textos_python(juego):
     return salida
 
 
+# Textos de pantalla escritos sin _() (text "Continue", textbutton "Quit", Notify("…")):
+# el motor no los pone en tl/, pero Ren'Py traduce todo texto al mostrarlo
+# (substitute -> translate_string), así que basta con su old/new en "translate strings".
+MARCA_PANTALLA = "# pantalla "
+NOTA_PANTALLA = ("texto de la pantalla «%s» del juego. Si son nombres propios (personas, "
+                 "estudios, marcas) déjalos tal cual")
+_LIT = r'"((?:[^"\\\n]|\\.)*)"'
+# El literal no debe ser parte de una expresión ("(" + who + ")", "{}".format(x), "%d" % n).
+_SOLO = r'(?!\s*(?:\+|%|\.format|\[|if\b))'
+PANTALLA = [
+    re.compile(r'^[ \t]+(?:text|textbutton|label)\s+' + _LIT + _SOLO, re.M),
+    re.compile(r'(?<![\w.])Notify\(\s*' + _LIT + r'\s*\)'),
+    re.compile(r'renpy\.notify\(\s*' + _LIT + r'\s*\)'),
+    re.compile(r'\btooltip\s+' + _LIT + _SOLO),
+    re.compile(r'renpy\.say\(\s*\w+\s*,\s*' + _LIT + r'\s*[,)]'),
+]
+_NIVEL0 = re.compile(r'^(?:screen\s+(\w+)|[^\s#])', re.M)
+
+
+def _es_lista_de_nombres(s):
+    """'Púca, gifti3, Maelstrom Voice, Shy' (créditos): se deja tal cual, sin IA."""
+    trozos = [t.strip() for t in s.split(",")]
+    return (len(trozos) >= 3 and all(t and len(t.split()) <= 3 for t in trozos)
+            and not any(w.lower() in PALABRAS_DE_FRASE for t in trozos for w in t.split()))
+
+
+# Pantallas de créditos y de música (convención de Ren'Py: "credits", "music_room"): casi
+# todo son nombres de personas, estudios, canciones y artistas, que no se traducen (la IA
+# los traducía: "Kia" -> "Quién", "Ryo Lion" -> "Ryo León"). Ahí solo van los encabezados
+# ("{b}Developed by{/b}") y las frases completas ("This game is dedicated to…").
+_DE_NOMBRES = re.compile(r"(?i)credit|music")
+
+
+def _encabezado_o_frase(s):
+    visible = marcas.CODIGO.sub("", s).strip()
+    if re.match(r"\s*\{(?:b|size|u)\b[^}]*\}", s) and "," not in visible:
+        return True
+    palabras = visible.split()
+    return len(palabras) >= 6 and visible[-1:] in ".!?" and visible.count(",") < 3
+
+
+# Palabras que delatan una frase (no una lista de nombres).
+PALABRAS_DE_FRASE = {"the", "and", "of", "a", "an", "to", "in", "with", "for", "is", "are",
+                     "you", "your", "it", "on", "or", "be", "was", "this", "that"}
+
+
+def textos_pantalla(juego):
+    """[(texto crudo, pantalla)] de los textos visibles escritos sin _(), en orden y sin
+    repetir. Solo los que tienen palabras (no "x", ni rutas, ni solo variables)."""
+    salida, vistos = [], set()
+    for rel, leer in sorted(fuentes(juego).items()):
+        if _es_tl(rel) or rel == ARCHIVO_EXTRA:
+            continue
+        texto = leer().decode("utf-8-sig", "replace")
+        # Cada sentencia de nivel 0 abre un bloque: "screen x" o cualquier otra (label…).
+        pantallas = [(m.start(), m.group(1)) for m in _NIVEL0.finditer(texto)]
+        hallados = sorted((m.start(), m.group(1)) for p in PANTALLA for m in p.finditer(texto))
+        for pos, s in hallados:
+            visible = marcas.CODIGO.sub("", s)
+            pantalla = next((n for p, n in reversed(pantallas) if p < pos), None)
+            # Sin una palabra de verdad ("7:55PM", "20XX", "x"), rutas, webs, listas de
+            # nombres y pantallas internas del motor o de sus herramientas ("_editor").
+            if (s in vistos or not re.search(r"(?<!\w)[A-Za-zÀ-ÿ]{2,}(?!\w)", visible)
+                    or re.fullmatch(r"[\w./-]+\.\w{2,4}", s)
+                    or re.match(r"\s*(?:https?://|www\.)", visible)
+                    or _es_lista_de_nombres(visible) or (pantalla or "").startswith("_")
+                    or (_DE_NOMBRES.search(pantalla or "") and not _encabezado_o_frase(s))):
+                continue
+            vistos.add(s)
+            salida.append((s, pantalla or os.path.splitext(os.path.basename(rel))[0]))
+    return salida
+
+
 def _contenido_extra(juego, idioma, carpeta):
     """Texto de traductor_extra.rpy, o None si el juego no lo necesita."""
     entradas = textos_python(juego)
-    if not entradas:
+    de_pantalla = textos_pantalla(juego)
+    if not entradas and not de_pantalla:
         return None
     # Una cadena con dos traducciones crashea el juego: solo las que nadie tradujo ya.
     existentes = set()
@@ -271,10 +349,12 @@ def _contenido_extra(juego, idioma, carpeta):
     claves = ["        u\"%s\": [%s]," % (p, ", ".join("u\"%s\"" % k for k in ks))
               for p, _, ks in entradas if ks]
     l = ["# Generado por el traductor (se rehace en cada corrida: no lo edites).",
-         "# Textos que el juego escribe en Python sin _() (preguntas de renpy.input) y palabras",
-         "# que compara con lo que escribe el jugador. Si el jugador escribe la palabra",
-         "# traducida, el juego recibe además la original. Borrarlo no rompe el juego.",
-         "",
+         "# Textos que el juego escribe sin _() y el motor no pone en tl/: preguntas de",
+         "# renpy.input (y las palabras que compara con lo que escribe el jugador: si escribe",
+         "# la palabra traducida, el juego recibe además la original) y textos de pantalla.",
+         "# Borrarlo no rompe el juego.",
+         ""]
+    envolver = [
          "init 999 python:",
          "    def _traductor_envolver_input():",
          "        claves = {"] + claves + [
@@ -320,8 +400,10 @@ def _contenido_extra(juego, idioma, carpeta):
          "        renpy.input = entrada",
          "",
          "    _traductor_envolver_input()",
-         "",
-         "translate %s strings:" % idioma]
+         ""]
+    if entradas:
+        l += envolver
+    l.append("translate %s strings:" % idioma)
     agregadas = set()
     for pregunta, defecto, palabras in entradas:
         for texto, marca in ([(pregunta, "# pregunta")] + ([(defecto, "# texto inicial")] if defecto else [])
@@ -330,12 +412,18 @@ def _contenido_extra(juego, idioma, carpeta):
                 continue
             agregadas.add(texto)
             l += ["", "    " + marca, "    old \"%s\"" % texto, "    new \"%s\"" % texto]
+    for texto, pantalla in de_pantalla:
+        if texto in existentes or texto in agregadas:
+            continue
+        agregadas.add(texto)
+        l += ["", "    " + MARCA_PANTALLA + pantalla, "    old \"%s\"" % texto,
+              "    new \"%s\"" % texto]
     return "\n".join(l) + "\n"
 
 
 def asegurar_extra(juego, idioma):
     """Crea o actualiza traductor_extra.rpy en la plantilla (de ahí lo copia la inyección
-    a tl/). Devuelve cuántas preguntas encontró."""
+    a tl/). Devuelve (preguntas de renpy.input, textos de pantalla) que agregó."""
     carpeta = asegurar_plantilla(juego, idioma)
     ruta = os.path.join(carpeta, ARCHIVO_EXTRA)
     contenido = _contenido_extra(juego, idioma, carpeta)
@@ -343,10 +431,10 @@ def asegurar_extra(juego, idioma):
         for r in (ruta, os.path.join(carpeta_tl(juego, idioma), ARCHIVO_EXTRA)):
             if os.path.exists(r):
                 os.remove(r)
-        return 0
+        return 0, 0
     if not os.path.exists(ruta) or "".join(_leer(ruta)[1]) != contenido:
         _escribir(ruta, False, contenido.splitlines(True))
-    return len(textos_python(juego))
+    return len(textos_python(juego)), contenido.count("\n    " + MARCA_PANTALLA)
 
 
 # ------------------------------------------------ fuentes sin letras del español

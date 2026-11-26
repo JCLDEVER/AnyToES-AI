@@ -16,7 +16,8 @@ def visible(texto):
     """Lo que se ve: sin marcas ⟦0⟧ ni códigos ({i}, [nombre], \\n…). Una línea por salto."""
     texto = marcas.MARCA.sub("", texto)
     lineas = texto.split("\\n")
-    return [marcas.CODIGO.sub("", l).replace('\\"', '"') for l in lineas]
+    # Los espacios al borde de cada línea no se ven ("texto \ntexto").
+    return [marcas.CODIGO.sub("", l).replace('\\"', '"').strip() for l in lineas]
 
 
 def ancho_px(texto, fuente, tam):
