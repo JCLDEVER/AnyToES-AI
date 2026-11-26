@@ -137,6 +137,27 @@ caso("nombre traducido se rechaza",
      nucleo._revisar("Soy el Creador de la Muerte.", [], None, "I Am The Grim Reaper.",
                      ["Grim Reaper"]) is not None, True)
 
+G2 = dict(GLOSARIO, terminos={"reaper": "segador"})
+caso("término como palabra completa", gl.aparece_termino(G2, "reaper", "I am the Reaper."), True)
+caso("término dentro de un nombre más largo", gl.aparece_termino(G2, "reaper", "the grim reaper"), False)
+caso("término en plural no cuenta", gl.aparece_termino(G2, "reaper", "reapers"), False)
+caso("término dentro de un correo no cuenta",
+     gl.aparece_termino(G2, "reaper", "Mail me at TheGrim123@reaper.org"), False)
+caso("término y nombre en la misma línea", gl.fijos(G2, "Grim Reaper is a reaper."),
+     ["Grim Reaper", "segador"])
+
+# --- coherencia
+from traductor import coherencia  # noqa: E402
+lin = lambda o, t: {"original": o, "traduccion": t}
+datos_c = ([lin("That was funny %d." % i, "Eso fue gracioso %d." % i) for i in range(6)]
+           + [lin("So funny, %d." % i, "Muy divertido, %d." % i) for i in range(6)]
+           + [lin("A blood promise %d." % i, "Una promesa de sangre %d." % i) for i in range(12)]
+           + [lin("Other line %d here." % i, "Otra línea %d aquí." % i) for i in range(100)])
+avisos = {p: v for p, _, v in coherencia.analizar(datos_c, minimo=8)}
+caso("coherencia: sinónimos que se excluyen", [v for v, _ in avisos.get("funny", [])],
+     ["gracioso", "divertido"])
+caso("coherencia: palabras que van juntas no avisan", "blood" in avisos, False)
+
 # --- corregir sin avanzar
 firma = lambda o: gl.firma_entrada(GLOSARIO, o, None)
 entradas = [

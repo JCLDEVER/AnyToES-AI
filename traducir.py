@@ -310,6 +310,17 @@ def _rutas_revision(juego):
              if os.path.exists(os.path.join(d, j))])
 
 
+def _coherencia(juego):
+    """Avisos de coherencia del juego (palabras traducidas de varias formas)."""
+    from traductor import coherencia
+    d = os.path.join(os.path.abspath(juego), "_traductor")
+    j_textos, j_glos = os.path.join(d, "textos.json"), os.path.join(d, "glosario.json")
+    if not os.path.exists(j_textos):
+        return []
+    g = glosario.cargar(j_glos) if os.path.exists(j_glos) else None
+    return coherencia.analizar(formato.cargar(j_textos)["entradas"], g)
+
+
 def _exportar_revision(juego):
     """Crea revision.xlsx y anota su fecha (para saber después si el autor lo editó)."""
     from traductor import revision
@@ -317,7 +328,7 @@ def _exportar_revision(juego):
     if not hojas:
         return None
     try:
-        revision.exportar(hojas, xlsx)
+        revision.exportar(hojas, xlsx, _coherencia(juego))
     except PermissionError:
         print("No pude escribir %s (¿está abierto en Excel?). Ciérralo y vuelve a correr." % xlsx)
         return None
@@ -338,6 +349,10 @@ def _importar_revision(juego, forzar=False):
             if f.read().strip() == repr(os.path.getmtime(xlsx)):
                 return 0, 0   # sin cambios desde que se exportó
     cambiadas, rechazos = revision.importar(xlsx)
+    for palabra, fijar in revision.importar_coherencia(
+            xlsx, os.path.join(os.path.dirname(xlsx), "glosario.json")):
+        print("Glosario: \"%s\" se traduce siempre como \"%s\" (desde la hoja Coherencia)."
+              % (palabra, fijar))
     print("Revisión en Excel: %d correcciones aplicadas (quedan como 'manual')." % cambiadas)
     for r in rechazos:
         print("  RECHAZADA (no se aplica):", r)
@@ -624,6 +639,13 @@ def cmd_todo(a):
         if faltan:
             print("Por bloques (--limite %s): faltan %d textos; quedan en inglés hasta la "
                   "próxima corrida." % (a.limite or 0, faltan))
+    from traductor import coherencia
+    avisos = _coherencia(copia)
+    if avisos:
+        print("Coherencia: palabras traducidas de varias formas (para fijar una, escríbela en "
+              "la hoja Coherencia de revision.xlsx):")
+        for linea in coherencia.texto_aviso(avisos[:8]):
+            print(linea)
 
     # Foto de tl/ y del archivo de idioma: si lint encuentra errores nuevos, se vuelve aquí.
     foto = os.path.join(datos_dir, "_antes_de_inyectar")

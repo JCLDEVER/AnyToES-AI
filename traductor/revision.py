@@ -32,8 +32,13 @@ def _estado(e):
     return ""
 
 
-def exportar(hojas, ruta):
-    """hojas: [(nombre de hoja, ruta del JSON)]. Escribe revision.xlsx."""
+HOJA_COHERENCIA = "Coherencia"
+
+
+def exportar(hojas, ruta, coherencia=None):
+    """hojas: [(nombre de hoja, ruta del JSON)]. Escribe revision.xlsx.
+    coherencia: avisos de coherencia.analizar(); van en su hoja, con una columna para fijar
+    la traducción (al importar, pasa al glosario)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -67,6 +72,19 @@ def exportar(hojas, ruta):
             fila[6].number_format = "@"   # texto: que Excel no lo convierta en fecha o número
         h.freeze_panes = "B2"
         h.auto_filter.ref = h.dimensions
+    if coherencia:
+        h = libro.create_sheet(HOJA_COHERENCIA)
+        h.append(["Palabra", "Líneas", "Traducciones encontradas", "Fijar como"])
+        for celda in h[1]:
+            celda.font = Font(bold=True)
+        for palabra, cuantas, variantes in coherencia:
+            h.append([palabra, cuantas, ", ".join("%s (%d %%)" % v for v in variantes), ""])
+        for col, ancho in zip("ABCD", (16, 8, 60, 22)):
+            h.column_dimensions[col].width = ancho
+        h.append([])
+        h.append(["Palabras que la IA tradujo de varias formas. Si quieres una sola, escríbela "
+                  "en \"Fijar como\", guarda y vuelve a correr: se agrega al glosario y se "
+                  "retraducen solo esas líneas."])
     info = libro.create_sheet("_info")
     for nombre, ruta_json in hojas:
         info.append([nombre, os.path.abspath(ruta_json)])
@@ -95,6 +113,31 @@ def problema(original, traduccion):
         if resto_t.count(signo) > resto_o.count(signo):
             return "tiene un %s suelto que el juego leería como código" % signo
     return None
+
+
+def importar_coherencia(ruta, ruta_glosario):
+    """Lo escrito en "Fijar como" de la hoja Coherencia pasa al glosario como término.
+    Devuelve [(palabra, traducción)] agregados o cambiados."""
+    from openpyxl import load_workbook
+    from . import glosario as glos
+    libro = load_workbook(ruta, read_only=True)
+    if HOJA_COHERENCIA not in libro.sheetnames or not os.path.exists(ruta_glosario):
+        libro.close()
+        return []
+    g = glos.cargar(ruta_glosario)
+    terminos = g.setdefault("terminos", {})
+    nuevos = []
+    for fila in libro[HOJA_COHERENCIA].iter_rows(min_row=2, values_only=True):
+        if not fila or len(fila) < 4 or not fila[0] or not fila[3]:
+            continue
+        palabra, fijar = str(fila[0]).strip(), str(fila[3]).strip()
+        if fijar and terminos.get(palabra) != fijar:
+            terminos[palabra] = fijar
+            nuevos.append((palabra, fijar))
+    libro.close()
+    if nuevos:
+        glos.guardar(g, ruta_glosario)
+    return nuevos
 
 
 def importar(ruta):

@@ -291,7 +291,8 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         # ("Grim Reaper" -> "la Muerte").
         if e.get("traduccion") is not None and not dudosa:
             dudosa = _falta_fijo(e["traduccion"], glos.fijos(glosario, e["original"])) is not None
-        previa = dudosa or bool(e.get("revisar"))
+        # "previa": ya se había trabajado (a revisar, dudosa, o traducida con otro glosario).
+        previa = dudosa or bool(e.get("revisar")) or e.get("traduccion") is not None
         if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
             e["traduccion"] = _abrir_preguntas(e["traduccion"], e["original"])
             resumen["ya_hechas"] += 1
