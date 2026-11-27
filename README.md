@@ -1,8 +1,8 @@
-# Traductor de videojuegos
+# AnyToES-AI
 
-Traduce videojuegos y novelas visuales al español con un solo comando, usando una IA que
-corre en tu propia PC. Gratis, sin cuentas ni servicios de pago, y sin mandar el texto del
-juego a internet.
+Traduce videojuegos y novelas visuales del inglés al español con un solo comando, usando
+una IA que corre en tu propia PC. Gratis, sin cuentas ni servicios de pago, y sin mandar el
+texto del juego a internet. Por ahora funciona con juegos hechos en Ren'Py.
 
 ```
 .\traducir "<carpeta del juego>"
@@ -46,7 +46,7 @@ busca lo contrario: **traducir todo lo posible sin romper nada.**
 
 | Motor | Estado |
 |---|---|
-| Ren'Py (6.18 a 8) | ✅ Textos, menús, nombres, texto en imágenes, preguntas que el jugador responde escribiendo, juegos que solo traen scripts compilados (`.rpyc`) |
+| Ren'Py (probado con 7.6.1 y 8.2.1) | ✅ Textos, menús, nombres, texto en imágenes, preguntas que el jugador responde escribiendo, juegos que solo traen scripts compilados (`.rpyc`) |
 | KiriKiri / TyranoBuilder | 🔜 Próximo |
 | Unity (vía XUnity.AutoTranslator) | 🔜 Planeado |
 
@@ -59,9 +59,23 @@ Además:
 - **Juegos actualizados.** Si el juego cambia (versión nueva), se hace una copia nueva y lo
   ya traducido sale de la memoria, sin volver a pedírselo a la IA.
 
+## Limitaciones actuales
+
+La herramienta está en desarrollo y se ha probado completa con pocos juegos. Conviene jugar
+la traducción y corregir lo que haga falta.
+
+- **Calidad:** es traducción automática con un modelo pequeño. Puede equivocar el sentido,
+  el humor o el género (sobre todo el de la persona a quien se le habla y cuando el jugador
+  elige sus pronombres).
+- **Texto que no cabe:** el ancho se mide en los botones donde se puede saber; no en los
+  cuadros de diálogo ni en botones dentro de `hbox` o `grid`.
+- **Textos armados por código** (con `%` o `.format()`) pueden quedar en inglés.
+- **Imágenes:** solo las pequeñas (hasta unos 800×400 píxeles de superficie) y se omiten las
+  que llevan `logo` en la ruta.
+
 ## Requisitos
 
-- Windows 10/11
+- Windows 10/11, y la versión para Windows del juego (con su carpeta `lib`)
 - [Python](https://www.python.org/downloads/) 3.9 o más nuevo
 - [Git](https://git-scm.com/downloads)
 - [Ollama](https://ollama.com) con el modelo `gemma4:e4b-it-qat` (6,1 GB; se recomienda una
@@ -144,6 +158,14 @@ traducción nueva no pasa la revisión, queda la anterior. Antes guarda una copi
 .\traducir "C:\ruta\al\juego" --rehacer
 ```
 
+**Otras opciones:**
+
+| Opción | Para qué |
+|---|---|
+| `--sin-imagenes` | No traducir el texto de las imágenes |
+| `--glosario <archivo.json>` | Usar un glosario ya preparado en vez de preguntar los géneros |
+| `--modelo <nombre>` | Usar otro modelo de Ollama |
+
 ### Compartir la traducción (parche)
 
 Cada corrida que termina bien crea el parche sola. Para rehacerlo a mano:
@@ -172,9 +194,10 @@ La copia traducida queda en `trabajo\<carpeta del juego>`. Dentro:
 
 ### Revisión manual
 
-Abre `_traductor\revision.xlsx`. Las filas en amarillo quedaron en el idioma original y las
-verdes son correcciones tuyas. Cambia la columna **Traducción**, guarda y vuelve a correr
-`traducir`. Tus correcciones nunca se reemplazan. Si una corrección borra o cambia un código
+Abre `_traductor\revision.xlsx`. Las filas en amarillo quedaron en el idioma original, las
+naranjas están traducidas pero conviene revisar su concordancia (llevan palabras que elige el
+jugador, como sus pronombres) y las verdes son correcciones tuyas. Cambia la columna
+**Traducción**, guarda y vuelve a correr `traducir`. Tus correcciones nunca se reemplazan. Si una corrección borra o cambia un código
 del juego (`{i}`, `[nombre]`, `\n`…), se rechaza, y la consola te dice la fila y el motivo.
 
 La hoja **Coherencia** lista las palabras que la IA tradujo de varias formas (por ejemplo,

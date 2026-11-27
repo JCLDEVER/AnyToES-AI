@@ -661,7 +661,7 @@ def cmd_todo(a):
               flush=True)
         if not os.path.exists(os.path.join(renpy.UNRPYC, "unrpyc.py")):
             print("Falta unrpyc (este juego no trae sus scripts .rpy). Instálalo con:\n"
-                  "  git clone https://github.com/CensoredUsername/unrpyc \"%s\"\n"
+                  "  git clone --branch v2.0.4 https://github.com/CensoredUsername/unrpyc \"%s\"\n"
                   "y vuelve a correr traducir." % renpy.UNRPYC)
             return 1
         fallas, salida = renpy.descompilar(copia, solo_compilados)
