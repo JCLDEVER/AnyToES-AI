@@ -5,7 +5,7 @@ corre en tu propia PC. Gratis, sin cuentas ni servicios de pago, y sin mandar el
 juego a internet.
 
 ```
-traducir "<carpeta del juego>"
+.\traducir "<carpeta del juego>"
 ```
 
 ## ¿Por qué?
@@ -78,18 +78,25 @@ git clone <url de este repositorio> TraductorJuegos
 cd TraductorJuegos
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-git clone https://github.com/CensoredUsername/unrpyc herramientas\unrpyc
+git clone --branch v2.0.4 https://github.com/CensoredUsername/unrpyc herramientas\unrpyc
 ollama pull gemma4:e4b-it-qat
 ```
 
 `unrpyc` solo hace falta para juegos que no traen sus scripts `.rpy`.
 
-**Más velocidad (opcional):** para que Ollama traduzca 2 lotes a la vez (~1,9× más rápido;
-usa ~0,5 GB más de VRAM; la herramienta manda tantos lotes a la vez como diga esta
-variable), en PowerShell:
+Para comprobar la instalación (no necesita Ollama ni ningún juego; debe terminar en
+`Todo OK`):
 
 ```
-[Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL','2','User')
+.venv\Scripts\python.exe -I pruebas\prueba_nucleo.py
+```
+
+**Más velocidad (opcional):** para que Ollama traduzca 4 lotes a la vez (con 8 GB de VRAM
+caben de sobra: el modelo ocupa ~3,3 GB; ~1,45× más rápido que 2 lotes, misma calidad; la
+herramienta manda tantos lotes a la vez como diga esta variable), en PowerShell:
+
+```
+[Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL','4','User')
 ```
 
 Luego cierra Ollama (clic derecho en su ícono junto al reloj → Quit) y ábrelo de nuevo
@@ -98,10 +105,10 @@ desde el menú Inicio.
 ## Uso
 
 1. Abre Ollama.
-2. Corre:
+2. En una terminal, dentro de la carpeta de la herramienta, corre:
 
    ```
-   traducir "C:\ruta\al\juego"
+   .\traducir "C:\ruta\al\juego"
    ```
 
 3. La primera vez propone el género de cada personaje leyendo el juego (he/she cerca de
@@ -117,7 +124,7 @@ solo N textos por corrida; el resto queda en el idioma original y el juego ya se
 probar. Cada corrida sigue donde quedó la anterior:
 
 ```
-traducir "C:\ruta\al\juego" --limite 1000
+.\traducir "C:\ruta\al\juego" --limite 1000
 ```
 
 **Corregir sin avanzar:** cuando la herramienta mejora sus reglas, `--solo-revisar` vuelve a
@@ -125,7 +132,7 @@ pasar lo ya traducido: reintenta las líneas que quedaron a revisar y las que no
 reglas nuevas, sin traducir textos nuevos:
 
 ```
-traducir "C:\ruta\al\juego" --solo-revisar
+.\traducir "C:\ruta\al\juego" --solo-revisar
 ```
 
 **Rehacer con otro modelo:** `--rehacer` vuelve a traducir todo lo ya traducido con el modelo
@@ -134,7 +141,7 @@ traducción nueva no pasa la revisión, queda la anterior. Antes guarda una copi
 `_traductor\textos_antes_de_rehacer.json`. Si se corta, vuelve a correrlo: retoma.
 
 ```
-traducir "C:\ruta\al\juego" --rehacer
+.\traducir "C:\ruta\al\juego" --rehacer
 ```
 
 ### Compartir la traducción (parche)
@@ -191,6 +198,10 @@ Esta herramienta no incluye ni distribuye archivos de ningún juego. Úsala con 
 tengas legalmente y respeta los términos de cada autor: muchos permiten traducciones de
 fans, pero no todos permiten redistribuir archivos modificados. Si vas a compartir una
 traducción, pide permiso al desarrollador.
+
+## Licencia
+
+[MIT](LICENSE).
 
 ## Créditos
 
