@@ -74,7 +74,7 @@ Además:
 En una terminal, dentro de la carpeta donde quieras la herramienta:
 
 ```
-git clone <url de este repositorio> TraductorJuegos
+git clone https://github.com/JCLDEVER/AnyToES-AI TraductorJuegos
 cd TraductorJuegos
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
