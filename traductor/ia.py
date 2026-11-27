@@ -18,8 +18,14 @@ Reglas:
 SISTEMA_TERMINOS = """Eres un traductor profesional de videojuegos del {origen} al español latino neutro. Armas el glosario de un juego antes de traducirlo. Devuelve solo el JSON pedido."""
 
 
+# Modelo por defecto. Elegido comparando modelos que caben en 8 GB de VRAM sobre las mismas
+# líneas de un juego real (2026-11-26): gemma4 e4b tuvo un tercio de los errores graves de
+# aya-expanse:8b, nunca tradujo otra línea en vez de la pedida y fue ~1/3 más rápido.
+MODELO = "gemma4:e4b-it-qat"
+
+
 class Ollama:
-    def __init__(self, modelo="aya-expanse:8b", url="http://127.0.0.1:11434", origen="inglés"):
+    def __init__(self, modelo=MODELO, url="http://127.0.0.1:11434", origen="inglés"):
         self.modelo = modelo
         self.url = url.rstrip("/")
         self.origen = origen
@@ -41,6 +47,9 @@ class Ollama:
             "messages": mensajes,
             "stream": False,
             "format": esquema,
+            # Sin "pensar" antes de responder (gemma4, qwen3.5…): para traducir no mejora y
+            # tarda mucho más. Los modelos que no piensan lo ignoran.
+            "think": False,
             # num_ctx 4096: un lote de 24 usa ~1500 tokens; menos memoria = más rápido.
             # keep_alive: el modelo queda cargado entre lotes y pasos (recargarlo cuesta ~7 s).
             "options": {"temperature": 0.2, "seed": semilla, "num_ctx": 4096},

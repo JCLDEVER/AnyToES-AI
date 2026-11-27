@@ -9,7 +9,7 @@ Comandos sueltos:
   python traducir.py ida-y-vuelta <juego> [--idioma spanish]
   python traducir.py lint         <juego>                    (con el motor del propio juego)
   python traducir.py glosario     <juego> <textos.json>      (crea la plantilla del glosario)
-  python traducir.py traducir     <textos.json> [--modelo aya-expanse:8b] [--lote 24] [--limite N]
+  python traducir.py traducir     <textos.json> [--modelo gemma4:e4b-it-qat] [--lote 24] [--limite N]
   python traducir.py imagenes-detectar <juego> [-o imagenes.json] [--ignorar title_logo ...]
   python traducir.py imagenes-generar  <imagenes.json>   (propuestas + hoja antes/después)
   python traducir.py imagenes-aplicar  <imagenes.json>   (copia las propuestas a game/tl/<idioma>/)
@@ -111,7 +111,7 @@ def cmd_glosario(a):
 
 
 def _traducir_json(ruta_json, ruta_g, cliente, lote=24, limite=None, archivo=None,
-                   solo_revisar=False):
+                   solo_revisar=False, rehacer=False):
     """Traduce un JSON con el núcleo (autoguardado tras cada lote). Devuelve el resumen."""
     datos = formato.cargar(ruta_json)
     g = glosario.cargar(ruta_g)
@@ -124,7 +124,7 @@ def _traducir_json(ruta_json, ruta_g, cliente, lote=24, limite=None, archivo=Non
     try:
         r = nucleo.traducir(datos, g, mem, cliente, tam_lote=lote, limite=limite,
                             al_avanzar=avance, archivo=archivo,
-                            solo_revisar=solo_revisar)
+                            solo_revisar=solo_revisar, rehacer=rehacer)
     finally:
         formato.guardar(datos, ruta_json)
         mem.cerrar()
@@ -696,7 +696,15 @@ def cmd_todo(a):
     print(j_glos, "(edítalo y vuelve a correr: solo se retraducen las líneas afectadas)")
 
     print("== 7/9 Traducir textos")
-    _traducir_json(j_textos, j_glos, cliente, limite=a.limite, solo_revisar=a.solo_revisar)
+    if a.rehacer:
+        # Copia de lo traducido antes de rehacer (una sola: si se corta y se vuelve a
+        # correr, no se pisa con la mitad rehecha).
+        antes = j_textos[:-len(".json")] + "_antes_de_rehacer.json"
+        if not os.path.exists(antes):
+            shutil.copy2(j_textos, antes)
+        print("Rehacer con %s (copia de lo anterior: %s)" % (cliente.modelo, antes))
+    _traducir_json(j_textos, j_glos, cliente, limite=a.limite, solo_revisar=a.solo_revisar,
+                   rehacer=a.rehacer)
     if a.limite or a.solo_revisar:
         # Por bloques: lo que falta queda en inglés y se traduce en la próxima corrida.
         faltan = sum(1 for e in formato.cargar(j_textos)["entradas"]
@@ -751,8 +759,8 @@ def cmd_todo(a):
     print("== 9/9 Verificar (lint)")
     _, salida = renpy.correr_motor(copia, "lint")
     with open(lint_base, encoding="utf-8") as f:
-        base = set(l for l in f.read().splitlines() if l)
-    nuevos = sorted(renpy.errores_lint(salida) - base)
+        base = {renpy.clave_lint(l) for l in f.read().splitlines() if l}
+    nuevos = sorted(l for l in renpy.errores_lint(salida) if renpy.clave_lint(l) not in base)
     if nuevos:
         print("ERRORES NUEVOS: se deshace la inyección (el juego queda como estaba).")
         for l in nuevos[:20]:
@@ -799,13 +807,15 @@ def main():
     s.add_argument("juego")
     s.add_argument("--idioma", default="spanish")
     s.add_argument("--glosario", help="usar este glosario (si no, se crea y pregunta géneros)")
-    s.add_argument("--modelo", default="aya-expanse:8b")
+    s.add_argument("--modelo", default=ia.MODELO)
     s.add_argument("--origen", default="inglés")
     s.add_argument("--sin-imagenes", action="store_true")
     s.add_argument("--limite", type=int,
                    help="traducir como máximo N textos en esta corrida (por bloques)")
     s.add_argument("--solo-revisar", action="store_true",
                    help="no avanza: solo corrige lo ya traducido (líneas a revisar y las que no pasan las reglas actuales)")
+    s.add_argument("--rehacer", action="store_true",
+                   help="vuelve a traducir lo ya traducido con el modelo actual (lo puesto a mano se respeta; si la nueva falla, queda la anterior)")
     s.set_defaults(f=cmd_todo)
 
     s = sub.add_parser("exportar", help="crea _traductor/revision.xlsx para corregir a mano")
@@ -850,7 +860,7 @@ def main():
     s = sub.add_parser("traducir")
     s.add_argument("json")
     s.add_argument("--glosario")
-    s.add_argument("--modelo", default="aya-expanse:8b")
+    s.add_argument("--modelo", default=ia.MODELO)
     s.add_argument("--origen", default="inglés")
     s.add_argument("--lote", type=int, default=24)
     s.add_argument("--limite", type=int)

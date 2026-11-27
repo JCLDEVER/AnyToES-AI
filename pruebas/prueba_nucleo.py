@@ -45,6 +45,8 @@ def traducir(originales, responder, tipo="dialogo", **kw):
     return entradas
 
 
+traducir_e = traducir   # (más abajo "import traducir" tapa el nombre)
+
 fallos = []
 
 
@@ -356,6 +358,45 @@ nucleo.traducir({"entradas": entradas}, GLOSARIO, Memoria(), IAFalsa(lambda t, s
 caso("--solo-revisar: no traduce lo nuevo", entradas[1]["traduccion"], None)
 caso("--solo-revisar: reintenta lo malo", entradas[2]["traduccion"], "Mala línea.")
 caso("--solo-revisar: deja lo bueno", entradas[0]["traduccion"], "Línea bien.")
+
+# --- rehacer con otro modelo
+entradas = [
+    {"archivo": "a", "linea": 0, "id": "0", "tipo": "dialogo", "original": "Old line one.",
+     "traduccion": "Vieja uno.", "firma": firma("Old line one.")},
+    {"archivo": "a", "linea": 1, "id": "1", "tipo": "dialogo", "original": "Hand made.",
+     "traduccion": "Hecha a mano.", "firma": firma("Hand made."), "manual": True},
+    {"archivo": "a", "linea": 2, "id": "2", "tipo": "dialogo", "original": "Fails now.",
+     "traduccion": "Vieja dos.", "firma": firma("Fails now.")},
+]
+nucleo.traducir({"entradas": entradas}, GLOSARIO, Memoria(),
+                IAFalsa(lambda t, s: "" if t == "Fails now." else "Nueva."), rehacer=True)
+caso("--rehacer: retraduce lo hecho", entradas[0]["traduccion"], "Nueva.")
+caso("--rehacer: respeta lo manual", entradas[1]["traduccion"], "Hecha a mano.")
+caso("--rehacer: si la nueva falla, queda la anterior",
+     (entradas[2]["traduccion"], entradas[2].get("revisar")), ("Vieja dos.", None))
+
+# --- códigos que rompían el lint
+e = traducir_e(["more like a tiger than a {i}lamb{/i}."],
+             lambda t, s: "más un tigre que un ⟦0⟧cordero⟦1⟧{/i}." if s == 1 else
+             "más un tigre que un ⟦0⟧cordero⟦1⟧.")
+caso("código escrito por la IA: no pasa", e[0]["traduccion"], "más un tigre que un {i}cordero{/i}.")
+caso("'%' que el original no trae: dudosa",
+     nucleo._dudosa("They are 100 percent worse.", "Son un 100% peores.") is not None, True)
+caso("'%' que el original trae: pasa", nucleo._dudosa("100% sure.", "100% seguro."), None)
+from traductor.motores import renpy as rp  # noqa: E402
+caso("lint: error del original con otro texto citado no es nuevo",
+     rp.clave_lint('game/tl/spanish/a.rpy:9 Close text tag \'{/}\' does not match. (in "no {i}coquetea{/}.")'),
+     rp.clave_lint('game/tl/spanish/a.rpy:9 Close text tag \'{/}\' does not match. (in "not {i}flirt{/}.")'))
+
+# --- espacio por dentro de una etiqueta de estilo
+caso("espacio antes de {/i}: se quita",
+     nucleo._espacios_codigo("un {i}diez {/i}!?", "a solid {i}ten{/i}!?"), "un {i}diez{/i}!?")
+caso("espacio antes de {/i} entre palabras: sale afuera",
+     nucleo._espacios_codigo("{i}Tú {/i}eres", "{i}You{/i} are"), "{i}Tú{/i} eres")
+caso("espacio después de {i}: sale afuera",
+     nucleo._espacios_codigo("Me {i} disculpas{/i}", "{i}Excuse{/i} me"), "Me {i}disculpas{/i}")
+caso("espacio que el original sí tiene: se queda",
+     nucleo._espacios_codigo("Hola {w} chau", "Hi {w} bye"), "Hola {w} chau")
 
 # --- términos frecuentes fijados antes de traducir
 from traductor import terminos  # noqa: E402

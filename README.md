@@ -64,7 +64,7 @@ Además:
 - Windows 10/11
 - [Python](https://www.python.org/downloads/) 3.9 o más nuevo
 - [Git](https://git-scm.com/downloads)
-- [Ollama](https://ollama.com) con el modelo `aya-expanse:8b` (5,7 GB; se recomienda una
+- [Ollama](https://ollama.com) con el modelo `gemma4:e4b-it-qat` (6,1 GB; se recomienda una
   GPU con 8 GB de VRAM)
 - [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki) (opcional, para el
   texto en imágenes; instalado en la ruta por defecto, `C:\Program Files\Tesseract-OCR`)
@@ -79,7 +79,7 @@ cd TraductorJuegos
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 git clone https://github.com/CensoredUsername/unrpyc herramientas\unrpyc
-ollama pull aya-expanse:8b
+ollama pull gemma4:e4b-it-qat
 ```
 
 `unrpyc` solo hace falta para juegos que no traen sus scripts `.rpy`.
@@ -125,6 +125,15 @@ reglas nuevas, sin traducir textos nuevos:
 
 ```
 traducir "C:\ruta\al\juego" --solo-revisar
+```
+
+**Rehacer con otro modelo:** `--rehacer` vuelve a traducir todo lo ya traducido con el modelo
+actual (`--modelo`, o el que trae la herramienta). Lo corregido a mano se respeta y, si la
+traducción nueva no pasa la revisión, queda la anterior. Antes guarda una copia en
+`_traductor\textos_antes_de_rehacer.json`. Si se corta, vuelve a correrlo: retoma.
+
+```
+traducir "C:\ruta\al\juego" --rehacer
 ```
 
 ### Compartir la traducción (parche)
@@ -185,5 +194,5 @@ traducción, pide permiso al desarrollador.
 ## Créditos
 
 - [unrpyc](https://github.com/CensoredUsername/unrpyc) para decompilar scripts de Ren'Py.
-- [Ollama](https://ollama.com) y el modelo [Aya Expanse](https://ollama.com/library/aya-expanse) de Cohere.
+- [Ollama](https://ollama.com) y el modelo [Gemma 4](https://ollama.com/library/gemma4) de Google.
 - [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) para leer el texto de las imágenes.

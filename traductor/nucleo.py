@@ -153,6 +153,11 @@ def _dudosa(original, traducido, es_centro=False):
                         if c.startswith("[") and not VAR_GENERO.match(c)), None)
         if perdida:
             return "falta la variable «%s»: cópiala tal cual" % perdida
+    # "100 percent" -> "100%": en Ren'Py (y otros motores) "%" es código de formato ("% p"
+    # rompe el lint). Si el original no lo trae, va con letras.
+    if (marcas.CODIGO.sub("", marcas.MARCA.sub("", traducido)).count("%")
+            > marcas.CODIGO.sub("", original).count("%")):
+        return "agregó el signo «%» (es un código del juego): escribe «por ciento» con letras"
     raros = [c for c in "⟨⟩⟦⟧〈〉" if c in marcas.MARCA.sub("", traducido) and c not in original]
     if raros:
         return ("cambió un signo del original por «%s»: copia los signos < > tal cual"
@@ -178,6 +183,31 @@ def _minuscula_tras_variable(texto, original):
         i = t.start(2)
         return texto[:i] + texto[i].lower() + texto[i + 1:]
     return texto
+
+
+CIERRE = re.compile(r"[ \t]+(\{/[a-z]+\})")
+APERTURA = re.compile(r"(\{[a-z]+(?:=[^{}]*)?\})[ \t]+")
+
+
+def _espacios_codigo(texto, original):
+    """"un {i}diez {/i}" -> "un {i}diez{/i}": la IA deja un espacio por dentro de una
+    etiqueta ({i} {b} {color=…}). Si en el original esa etiqueta nunca lleva espacio por
+    dentro, se saca afuera ("{i}Tú {/i}eres" -> "{i}Tú{/i} eres") o se quita si afuera ya
+    hay espacio o puntuación. Sin IA."""
+    def cierre(m):
+        if re.search(r"\s" + re.escape(m.group(1)), original):
+            return m.group(0)
+        despues = texto[m.end():m.end() + 1]
+        return m.group(1) + (" " if despues.isalnum() else "")
+
+    def apertura(m):
+        if re.search(re.escape(m.group(1)) + r"\s", original):
+            return m.group(0)
+        antes = texto[m.start() - 1:m.start()] if m.start() else ""
+        return (" " if antes.isalnum() else "") + m.group(1)
+
+    texto = CIERRE.sub(cierre, texto)
+    return APERTURA.sub(apertura, texto)
 
 
 def _reponer_opcion(original, traducido):
@@ -251,6 +281,12 @@ def _revisar(traducido, codigos, maximo, original="", fijos=(), ancho=None):
     motivo = marcas.validar(traducido, codigos, _opcionales(codigos, original))
     if motivo:
         return motivo
+    # La IA ve solo marcas ⟦0⟧: un código escrito por ella ("cordero⟦1⟧{/i}") es nuevo y
+    # puede romper el juego (etiqueta cerrada dos veces).
+    crudo = marcas.CODIGO.search(marcas.MARCA.sub("", traducido))
+    if crudo:
+        return ("escribió el código «%s» por su cuenta: usa solo las marcas ⟦0⟧, ⟦1⟧… del "
+                "texto" % crudo.group(0))
     motivo = _dudosa(original, traducido, es_centro=True)
     if motivo:
         return motivo
@@ -327,16 +363,21 @@ def _lotes(pendientes, tam):
 
 
 def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=None, archivo=None,
-             paralelo=2, solo_revisar=False):
+             paralelo=2, solo_revisar=False, rehacer=False):
     """Llena "traduccion" en las entradas de datos. Devuelve un resumen.
     solo_revisar: no traduce líneas nuevas; solo reintenta las que quedaron a revisar y las
     ya traducidas que no pasan las reglas actuales (para corregir sin avanzar).
+    rehacer: vuelve a traducir lo ya traducido con el modelo actual (ia.modelo), salvo lo
+    puesto a mano. De la memoria solo usa lo de ese modelo: si se corta, retoma. Si la
+    traducción nueva no pasa la revisión, se queda la anterior (ya la había pasado).
     paralelo: lotes enviados a la vez a la IA (Ollama los procesa juntos si tiene
     OLLAMA_NUM_PARALLEL >= 2; si no, igual ahorra el tiempo muerto entre lotes)."""
     from concurrent.futures import ThreadPoolExecutor
     resumen = {"memoria": 0, "ia": 0, "sin_letras": 0, "revisar": 0, "ya_hechas": 0}
     entradas = datos["entradas"]
 
+    filtro = (getattr(ia, "modelo", None),) if rehacer else ()   # memoria: solo este modelo
+    anteriores = {}  # rehacer: id(entrada) -> traducción anterior que pasaba la revisión
     pendientes = []
     primeras = {}   # (original, tipo, firma) -> primera entrada pendiente con ese texto
     copias = []     # repetidas: se llenan al final con la traducción de la primera
@@ -386,25 +427,29 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         # "previa": ya se había trabajado (a revisar, dudosa, o traducida con otro glosario).
         previa = dudosa or bool(e.get("revisar")) or e.get("traduccion") is not None
         if e.get("traduccion") is not None and e.get("firma") == firma and not dudosa:
-            e["traduccion"] = _minuscula_tras_variable(
-                _abrir_preguntas(e["traduccion"], e["original"]), e["original"])
-            resumen["ya_hechas"] += 1
-            continue
+            e["traduccion"] = _espacios_codigo(_minuscula_tras_variable(
+                _abrir_preguntas(e["traduccion"], e["original"]), e["original"]), e["original"])
+            if not rehacer:
+                resumen["ya_hechas"] += 1
+                continue
+            anteriores[id(e)] = e["traduccion"]
         e.pop("revisar", None)
         if not LETRAS.search(marcas.CODIGO.sub("", e["original"])):
             e["traduccion"], e["firma"] = e["original"], firma
             resumen["sin_letras"] += 1
             continue
-        guardada = memoria.buscar(e["original"], e["tipo"], firma)
+        guardada = memoria.buscar(e["original"], e["tipo"], firma, *filtro)
         if guardada is None:   # guardada con la huella vieja (con términos)
             guardada = memoria.buscar(e["original"], e["tipo"],
-                                      glos.firma_entrada_v1(glosario, e["original"], e.get("quien")))
+                                      glos.firma_entrada_v1(glosario, e["original"], e.get("quien")),
+                                      *filtro)
         if guardada is not None:
             guardada = _reponer_opcion(e["original"], guardada)
         if (guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None
                 and _falta_fijo(guardada, glos.fijos(glosario, e["original"])) is None):
-            e["traduccion"] = _minuscula_tras_variable(
-                _abrir_preguntas(guardada, e["original"]), e["original"])
+            e["traduccion"] = _espacios_codigo(_minuscula_tras_variable(
+                _abrir_preguntas(guardada, e["original"]), e["original"]), e["original"])
+            anteriores.pop(id(e), None)
             e["firma"] = firma
             if con_genero:
                 _marcar_concordancia(e, marcas.CODIGO.findall(e["original"]))
@@ -481,6 +526,10 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         for resultados in hilos.map(trabajar, map(preparar, _lotes(pendientes, tam_lote))):
             for p, final, motivo in resultados:
                 e = p["e"]
+                if final is None and id(e) in anteriores:   # rehacer: queda la anterior
+                    e["traduccion"] = anteriores[id(e)]
+                    resumen["se_quedo"] = resumen.get("se_quedo", 0) + 1
+                    continue
                 if final is None:
                     e["traduccion"], e["revisar"] = None, motivo
                     resumen["revisar"] += 1
@@ -587,8 +636,9 @@ def _por_partes(ia, p, instr):
     unido = "".join(t if k % 2 == 0 else "⟦%s⟧" % t for k, t in enumerate(piezas))
     unido = _abrir_preguntas(unido, p["e"]["original"])
     izq, der = p["bordes"]
-    final = _minuscula_tras_variable(izq + marcas.restaurar(unido, p["codigos"]).strip(" ") + der,
-                                     p["e"]["original"])
+    final = _espacios_codigo(_minuscula_tras_variable(
+        izq + marcas.restaurar(unido, p["codigos"]).strip(" ") + der, p["e"]["original"]),
+        p["e"]["original"])
     if _dudosa(p["e"]["original"], final) or _falta_fijo(final, p.get("fijos", ())):
         return None
     return final
@@ -657,8 +707,9 @@ def _armar(p, t):
     inicio/fin) tal cual el original."""
     t = _abrir_preguntas(t, p["e"]["original"])
     izq, der = p["bordes"]
-    return _minuscula_tras_variable(izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der,
-                                    p["e"]["original"])
+    return _espacios_codigo(_minuscula_tras_variable(
+        izq + marcas.restaurar(t, p["codigos"]).strip(" ") + der, p["e"]["original"]),
+        p["e"]["original"])
 
 
 # Botón que no cabe aunque la IA abrevió: formas cortas comunes de interfaz, sin IA.

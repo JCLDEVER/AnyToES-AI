@@ -774,6 +774,13 @@ def errores_lint(salida):
     return {l.strip() for l in salida.splitlines() if l.strip().startswith("game/")}
 
 
+def clave_lint(linea):
+    """El aviso sin el texto citado al final ("(in "...")"): un error que el juego ya traía
+    en esa línea (una etiqueta mal cerrada del original, "{i}flirt{/}") sigue en la
+    traducción con otro texto citado, pero no es nuevo."""
+    return re.sub(r"\s*\(in .*\)\s*$", "", linea.strip())
+
+
 ARCHIVO_IDIOMA = "traductor_idioma.rpy"
 
 
