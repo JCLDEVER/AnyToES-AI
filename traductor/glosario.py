@@ -26,7 +26,6 @@ def plantilla(personajes):
 
 
 PRONOMBRE_M = {"he", "him", "his", "himself"}
-PRONOMBRE_F = {"she", "her", "hers", "herself"}
 PRONOMBRE = re.compile(r"\b(?:he|him|his|himself|she|her|hers|herself)\b", re.IGNORECASE)
 # Mínimo de pistas para sugerir un género, y qué parte deben ser del mismo género.
 GENERO_MIN_PISTAS = 3
@@ -95,12 +94,6 @@ def guardar(glosario, ruta):
         f.write("\n")
 
 
-def firma(glosario):
-    """Huella de TODO el glosario (solo para migrar datos viejos)."""
-    crudo = json.dumps(glosario, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return hashlib.sha1(crudo).hexdigest()[:12]
-
-
 def firma_entrada(glosario, original, quien):
     """Huella de la parte del glosario que afecta a UNA línea: protagonista, quién habla y
     personajes que aparecen en el texto. Si cambia otra parte del glosario, esta línea no se
@@ -111,17 +104,6 @@ def firma_entrada(glosario, original, quien):
     crudo = json.dumps(_parte_firma(glosario, original, quien), ensure_ascii=False,
                        sort_keys=True).encode("utf-8")
     return "2" + hashlib.sha1(crudo).hexdigest()[:11]
-
-
-def firma_entrada_v1(glosario, original, quien):
-    """Huella vieja (con términos), solo para reconocer lo traducido antes del cambio.
-    Sin los términos fijados automáticamente ("terminos_vistos"): esos llegaron después."""
-    parte = _parte_firma(glosario, original, quien)
-    auto = set(glosario.get("terminos_vistos", []))
-    parte["terminos"] = {o: t for o, t in glosario.get("terminos", {}).items()
-                         if o not in auto and aparece_termino(glosario, o, original)}
-    crudo = json.dumps(parte, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    return hashlib.sha1(crudo).hexdigest()[:12]
 
 
 def _parte_firma(glosario, original, quien):
@@ -169,6 +151,11 @@ def aparece_termino(glosario, termino, texto):
     """¿El término del glosario está en el texto como palabra completa (sin importar
     mayúsculas), fuera de un nombre o término más largo? "reaper" no aparece en
     "the Grim Reaper" si "Grim Reaper" es un personaje o un término."""
+    return bool(_apariciones(glosario, termino, texto))
+
+
+def _apariciones(glosario, termino, texto):
+    """Las apariciones (re.Match) que cuentan para aparece_termino."""
     largos = [n for n in [p.get("nombre") or "" for p in glosario.get("personajes", {}).values()]
               + list(glosario.get("terminos", {}))
               if len(n) > len(termino) and termino.lower() in n.lower()]
@@ -177,8 +164,17 @@ def aparece_termino(glosario, termino, texto):
         for m in re.finditer(re.escape(n), texto, re.IGNORECASE):
             tapado.update(range(m.start(), m.end()))
     patron = r"(?<!\w)%s(?!\w)" % re.escape(termino)
-    return any(m.start() not in tapado and not _en_direccion(texto, m.start())
-               for m in re.finditer(patron, texto, re.IGNORECASE))
+    return [m for m in re.finditer(patron, texto, re.IGNORECASE)
+            if m.start() not in tapado and not _en_direccion(texto, m.start())]
+
+
+def poner_termino(glosario, termino, traduccion, texto):
+    """Cambia en una traducción el término que la IA dejó en el idioma original por su
+    traducción fija ("Sr. Reaper" -> "Sr. Segador"), con la mayúscula de lo que había."""
+    for m in reversed(_apariciones(glosario, termino, texto)):
+        nuevo = traduccion[:1].upper() + traduccion[1:] if m.group(0)[:1].isupper() else traduccion
+        texto = texto[:m.start()] + nuevo + texto[m.end():]
+    return texto
 
 
 def _en_direccion(texto, pos):

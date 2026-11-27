@@ -28,7 +28,9 @@ BORDE_IZQ = re.compile(r"^(?:\s|%s|%s|%s|%s)+" % (CODIGO.pattern, NUMERO_OPCION,
                                                    SUSPENSIVOS))
 # Ícono: UNA letra con una fuente de símbolos ("{font=gui/starthings.ttf}a{/font}"). Al final
 # de una opción ("3. <Texto> {font=…}a{/font}") la IA perdía el ">" que va antes.
-ICONO = r"\{font=[^{}]*\}[^{}\s]\{/font\}"
+# Ícono: una letra con fuente propia, con o sin más etiquetas adentro
+# ("{font=gui/Kembang.ttf}{size=30}o{/size}{/font}").
+ICONO = r"\{font=[^{}]*\}(?:\{[a-z]+=[^{}]*\})*[^{}\s](?:\{/[a-z]+\})*\{/font\}"
 BORDE_DER = re.compile(r"(?:\s|%s|%s|%s)+$" % (ICONO, CODIGO.pattern, FLECHAS))
 
 

@@ -121,7 +121,9 @@ def _dudosa(original, traducido, es_centro=False):
     """Fallas de contenido que también se buscan en lo ya traducido (corridas viejas):
     la IA resumió/cortó un párrafo largo o agregó un comentario suyo.
     es_centro: `traducido` es solo el centro (sin los bordes que se pegan después)."""
-    vo = len(marcas.CODIGO.sub("", original).strip())
+    # Con es_centro, el largo del original es el del centro: el borde "3. <…>" no se traduce.
+    vo = len(marcas.CODIGO.sub("", marcas.separar_bordes(original)[1] if es_centro
+                               else original).strip())
     vt = len(marcas.MARCA.sub("", marcas.CODIGO.sub("", traducido)).strip())
     # El español casi nunca sale a menos de la mitad del inglés.
     if vo >= 40 and vt < 0.5 * vo:
@@ -169,7 +171,6 @@ def _dudosa(original, traducido, es_centro=False):
     return None
 
 
-OPCION = re.compile(r"^(\s*\d{1,2}\.\s*)<")
 # Variable al inicio y la primera letra que sigue.
 TRAS_VARIABLE = re.compile(r"^(%s) +([^\W\d_])" % marcas.VARIABLE)
 
@@ -210,26 +211,38 @@ def _espacios_codigo(texto, original):
     return APERTURA.sub(apertura, texto)
 
 
-def _reponer_opcion(original, traducido):
-    """Traducciones de antes de que "1. <" fuera borde: la IA se comía el "<" (y a veces el
-    número). Se repone sin volver a traducir ("Texto>" -> "1. <Texto>"). Solo si el borde
-    es únicamente "N. <" (sin códigos que se pudieran duplicar)."""
-    if not OPCION.match(original):
-        return traducido
-    izq = marcas.separar_bordes(original)[0]
-    if (traducido.startswith(izq) or not re.match(r"^\s*\d{1,2}\.\s*<\s*$", izq)
-            or traducido.count("<") >= original.count("<")):
-        return traducido
-    resto = re.sub(r"^\s*(?:\d{1,2}\.)?\s*<?\s*", "", traducido, count=1)
-    return izq + resto
-
-
 def _abrir_preguntas(texto, original):
     """Agrega el "¿" y el "¡" que faltan al inicio de cada pregunta y exclamación ("Eres de
     día?" -> "¿Eres de día?", "Ayúdanos!" -> "¡Ayúdanos!")."""
     for cierre, apertura in (("?", "¿"), ("!", "¡")):
         texto = _abrir(texto, original, cierre, apertura)
     return texto
+
+
+# Abreviaturas con punto que van antes de un nombre: el punto no termina la frase.
+ABREVIATURAS_NOMBRE = r"Sr|Sra|Srta|Sres|Dr|Dra|Lic|Ing|Prof|Profa|Mr|Mrs|Ms|St"
+ABREVIATURA = re.compile(r"(?<!\w)(?:%s)\.$" % ABREVIATURAS_NOMBRE)
+# Posesivos de "vosotros": la IA los repite aunque se le pida español latino. En latino
+# es "su/sus" ("vuestra historia" -> "su historia"). Sin IA.
+VUESTRO = re.compile(r"\b([Vv])uestr[oa](s?)\b")
+
+
+def _latino(texto, original):
+    if VUESTRO.search(original):
+        return texto
+    return VUESTRO.sub(lambda m: ("S" if m.group(1) == "V" else "s") + "u" + m.group(2), texto)
+
+
+def _sin_marcas_inventadas(texto, n_codigos):
+    """La IA a veces pone marcas que no existen para el énfasis ("liiiiike" ->
+    "te ⟦0⟧gusta ⟦1⟧"). Una marca con número que no está en la línea no es ningún código:
+    se quita, con los espacios que deja."""
+    limpio = re.sub(r"⟦(\d+)⟧", lambda m: m.group(0) if int(m.group(1)) < n_codigos else "",
+                    texto)
+    if limpio == texto:
+        return texto
+    limpio = re.sub(r" {2,}", " ", limpio)
+    return re.sub(r" +([.,!?;:…])", r"\1", limpio).strip()
 
 
 def _abrir(texto, original, cierre, apertura):
@@ -249,8 +262,13 @@ def _abrir(texto, original, cierre, apertura):
         j = i - 1
         while j >= 0 and texto[j] in ".…":   # "Para...?": esos puntos son de la frase
             j -= 1
-        while j >= 0 and (j in codigo or texto[j] not in ".!?…¡¿"):
-            j -= 1
+        while j >= 0:
+            if j in codigo or texto[j] not in ".!?…¡¿":
+                j -= 1
+            elif texto[j] == "." and ABREVIATURA.search(texto[:j + 1]):
+                j -= 1   # "Sr. Segador?": el punto de "Sr." no termina la frase
+            else:
+                break
         if j >= 0 and texto[j] == apertura:
             continue   # ya tiene su ¿ o ¡
         k = j + 1
@@ -293,9 +311,13 @@ def _revisar(traducido, codigos, maximo, original="", fijos=(), ancho=None):
     falta = _falta_fijo(traducido, fijos)
     if falta:
         return "falta «%s»: es un nombre o término fijo, escríbelo tal cual" % falta
-    if not PRIMERA_EN.search(original) and PRIMERA_ES.search(marcas.MARCA.sub("", traducido)):
+    # Una palabra copiada tal cual del original no cuenta ("Yo." es un saludo en inglés).
+    copiadas = {w.lower() for w in re.findall(r"\w+", original)}
+    primera = next((m.group(0) for m in PRIMERA_ES.finditer(marcas.MARCA.sub("", traducido))
+                    if m.group(0).lower() not in copiadas), None)
+    if not PRIMERA_EN.search(original) and primera:
         return ("cambió a primera persona (\"%s\"): el original no dice I/my/me; "
-                "traduce en segunda persona (tú)" % PRIMERA_ES.search(traducido).group(0))
+                "traduce en segunda persona (tú)" % primera)
     if not traducido.strip():
         return "traducción vacía"
     limpio_o = marcas.CODIGO.sub("", original).translate(ANCHOS)
@@ -363,15 +385,17 @@ def _lotes(pendientes, tam):
 
 
 def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=None, archivo=None,
-             paralelo=2, solo_revisar=False, rehacer=False):
+             paralelo=None, solo_revisar=False, rehacer=False):
     """Llena "traduccion" en las entradas de datos. Devuelve un resumen.
     solo_revisar: no traduce líneas nuevas; solo reintenta las que quedaron a revisar y las
     ya traducidas que no pasan las reglas actuales (para corregir sin avanzar).
     rehacer: vuelve a traducir lo ya traducido con el modelo actual (ia.modelo), salvo lo
     puesto a mano. De la memoria solo usa lo de ese modelo: si se corta, retoma. Si la
     traducción nueva no pasa la revisión, se queda la anterior (ya la había pasado).
-    paralelo: lotes enviados a la vez a la IA (Ollama los procesa juntos si tiene
-    OLLAMA_NUM_PARALLEL >= 2; si no, igual ahorra el tiempo muerto entre lotes)."""
+    paralelo: lotes enviados a la vez a la IA; por defecto, los que la IA atiende a la vez
+    (ia.paralelo: OLLAMA_NUM_PARALLEL). Con 1, igual ahorra el tiempo muerto entre lotes."""
+    if paralelo is None:
+        paralelo = max(2, getattr(ia, "paralelo", 2))
     from concurrent.futures import ThreadPoolExecutor
     resumen = {"memoria": 0, "ia": 0, "sin_letras": 0, "revisar": 0, "ya_hechas": 0}
     entradas = datos["entradas"]
@@ -386,10 +410,6 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             continue
         # Firma por línea: solo la parte del glosario que afecta a esta línea.
         firma = glos.firma_entrada(glosario, e["original"], e.get("quien"))
-        # Traducida con la huella vieja (con términos) y el mismo glosario: está al día.
-        if e.get("firma") and e["firma"] != firma \
-                and e["firma"] == glos.firma_entrada_v1(glosario, e["original"], e.get("quien")):
-            e["firma"] = firma
         # "manual": traducción puesta a mano por el autor; nunca se reemplaza.
         if e.get("manual") and e.get("traduccion") is not None:
             # Decisión del autor: también a la memoria, para que otras corridas la respeten.
@@ -411,8 +431,6 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
         # contenido: si una corrida vieja dejó un párrafo cortado, se retraduce.
         # Una línea con palabras del jugador ([girl]) traducida antes de que la IA recibiera
         # la pista de género (sin "concordancia") también se retraduce.
-        if e.get("traduccion") is not None:
-            e["traduccion"] = _reponer_opcion(e["original"], e["traduccion"])
         con_genero = any(VAR_GENERO.match(c) for c in marcas.CODIGO.findall(e["original"]))
         dudosa = (e.get("traduccion") is not None
                   and (_dudosa(e["original"], e["traduccion"]) is not None
@@ -439,12 +457,6 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
             resumen["sin_letras"] += 1
             continue
         guardada = memoria.buscar(e["original"], e["tipo"], firma, *filtro)
-        if guardada is None:   # guardada con la huella vieja (con términos)
-            guardada = memoria.buscar(e["original"], e["tipo"],
-                                      glos.firma_entrada_v1(glosario, e["original"], e.get("quien")),
-                                      *filtro)
-        if guardada is not None:
-            guardada = _reponer_opcion(e["original"], guardada)
         if (guardada is not None and not dudosa and _dudosa(e["original"], guardada) is None
                 and _falta_fijo(guardada, glos.fijos(glosario, e["original"])) is None):
             e["traduccion"] = _espacios_codigo(_minuscula_tras_variable(
@@ -480,7 +492,12 @@ def traducir(datos, glosario, memoria, ia, tam_lote=24, limite=None, al_avanzar=
                                "ancho": e.get("ancho"),
                                "bordes": (borde_izq, borde_der), "nota": nota,
                                "quien": glos.nombre_de(glosario, e.get("quien")),
-                               "fijos": glos.fijos(glosario, centro)})
+                               "fijos": glos.fijos(glosario, centro),
+                               "glosario": glosario,
+                               # términos con traducción fija distinta que están en la línea
+                               "terminos": [(o, t) for o, t in glosario.get("terminos", {}).items()
+                                            if o.lower() != t.lower()
+                                            and glos.aparece_termino(glosario, o, centro)]})
         contexto = _contexto(lote, entradas, indice, glosario)
         textos = [p["texto"] for p in preparadas]
         quienes = {p["e"].get("quien") for p in preparadas}
@@ -593,6 +610,12 @@ def _ultimo_recurso(ia, p, instr, motivo):
             return None
         corta = _abreviar(p["ultimo"], lambda t: _revisar_p(p, t) is None, p.get("fijos", ()))
         return _armar(p, corta) if corta is not None else None
+    # 1b. Párrafo traducido a medias (la IA traduce solo la frase entre comillas): oración
+    #     por oración.
+    if motivo.startswith("demasiado corta"):
+        final = _por_oraciones(ia, p, instr)
+        if final is not None:
+            return final
     # 2. La IA suele comerse las marcas de cursiva/negrita de una palabra ("I {i}am{/i} the
     #    reaper") y los saltos de línea manuales (\n). Se pide la línea sin esas etiquetas
     #    (siempre se quitan en pares, así que no puede quedar una abierta) y sin los saltos,
@@ -604,6 +627,39 @@ def _ultimo_recurso(ia, p, instr, motivo):
     # 3. Por partes: el texto entre códigos se traduce trozo por trozo y los códigos quedan
     #    exactamente donde estaban ("Nope. {color=…}{i}Message not sent.{/i}{/color}").
     return _por_partes(ia, p, instr)
+
+
+# Corte entre oraciones: después de . ! ? … (con o sin comilla de cierre) y antes de una
+# mayúscula (así "just... confused" no se corta).
+ORACION = re.compile(r"(?:(?<=[.!?…])|(?<=[.!?…]['’\"”]))\s+(?=['‘\"“]?[A-Z¿¡])")
+
+
+def _por_oraciones(ia, p, instr):
+    """Solo sin marcas (un corte podría separar un par {i}…{/i}). Cada oración se valida
+    sola y la línea entera, unida, pasa la revisión completa."""
+    if p["codigos"]:
+        return None
+    partes = [x for x in ORACION.split(p["texto"]) if x.strip()]
+    if len(partes) < 2:
+        return None
+    lineas = [{"id": str(i), "texto": x, "tipo": p["tipo"], "quien": p.get("quien")}
+              for i, x in enumerate(partes)]
+    pista = instr + ("\n- Cada texto es una oración de un mismo párrafo. Traduce cada una "
+                     "completa, por separado.")
+    try:
+        respuesta = ia.traducir_lote(lineas, pista, None, semilla=1)
+    except Exception:
+        return None
+    trozos = []
+    for i, x in enumerate(partes):
+        t = respuesta.get(str(i))
+        if t is None or _revisar(t, [], None, x):
+            return None
+        trozos.append(t.strip())
+    unido = " ".join(trozos)
+    if _revisar_p(p, unido):
+        return None
+    return _armar(p, unido)
 
 
 def _por_partes(ia, p, instr):
@@ -687,6 +743,9 @@ def _consultar(ia, preparadas, instr, contexto, resultados, semilla=1):
     fallidas = []
     for p in preparadas:
         t = respuesta.get(p["id"])
+        if t is not None:   # reparaciones sin IA antes de revisar
+            t = _latino(_sin_marcas_inventadas(t, len(p["codigos"])), p["e"]["original"])
+            t = _poner_terminos(t, p)
         motivo = "la IA no devolvió esta línea" if t is None else _revisar_p(p, t)
         if motivo:
             if t is not None:
@@ -695,6 +754,16 @@ def _consultar(ia, preparadas, instr, contexto, resultados, semilla=1):
             continue
         resultados.append((p, _armar(p, t), None))
     return fallidas
+
+
+def _poner_terminos(t, p):
+    """Término del glosario que la IA dejó sin traducir ("Mr Reaper" -> "Sr. Reaper",
+    aunque se le pida "segador"): se pone la traducción fija. Sin IA."""
+    visible = marcas.MARCA.sub("", t).lower()
+    for o, tr in p.get("terminos", ()):
+        if tr.lower() not in visible:
+            t = glos.poner_termino(p["glosario"], o, tr, t)
+    return t
 
 
 def _revisar_p(p, t):

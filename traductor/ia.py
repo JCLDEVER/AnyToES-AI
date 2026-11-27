@@ -1,6 +1,7 @@
 """Cliente de IA. Por ahora: Ollama (local). Una API de pago se agrega como otra clase
 con el mismo método traducir_lote()."""
 import json
+import os
 import urllib.request
 
 SISTEMA = """Eres un traductor profesional de videojuegos y novelas visuales del {origen} al español latino neutro.
@@ -29,6 +30,11 @@ class Ollama:
         self.modelo = modelo
         self.url = url.rstrip("/")
         self.origen = origen
+        # Lotes que Ollama atiende a la vez (variable OLLAMA_NUM_PARALLEL; ver README).
+        try:
+            self.paralelo = max(1, int(os.environ.get("OLLAMA_NUM_PARALLEL") or 2))
+        except ValueError:
+            self.paralelo = 2
 
     def comprobar(self):
         """None si Ollama responde y tiene el modelo; si no, el motivo."""
@@ -108,7 +114,6 @@ class Ollama:
         if despues:
             partes.append("Contexto: líneas que vienen DESPUÉS de los textos a traducir (NO las "
                           "traduzcas):\n" + "\n".join(despues))
-        entrada = []
         # Entrada con la MISMA forma que la salida ({"id": "texto"}); los datos de cada línea
         # van aparte en texto plano (si van dentro del JSON, la IA los copia en la respuesta).
         datos_l = []

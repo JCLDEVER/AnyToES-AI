@@ -302,9 +302,6 @@ caso("énfasis perdido por el último recurso: se acepta",
      nucleo._dudosa("I {i}am{/i} the reaper.", "Yo soy el segador."), None)
 caso("¿ con \\n a mitad de frase",
      nucleo._abrir_preguntas("Por qué te \\nmolestaste?", "x?"), "¿Por qué te \\nmolestaste?")
-caso("opción sin '1. <'", nucleo._reponer_opcion("2. <My wrist?>", "¿Mi muñeca?>"), "2. <¿Mi muñeca?>")
-caso("opción con código en el borde: no se toca",
-     nucleo._reponer_opcion("1. <{i}Delete.{/i}>", "{i}Borrar.{/i}>"), "{i}Borrar.{/i}>")
 
 # --- palabras del jugador
 caso("valor fijo 'girl'", nucleo._valor_genero("girl", GLOSARIO), "chica")
@@ -388,6 +385,40 @@ caso("lint: error del original con otro texto citado no es nuevo",
      rp.clave_lint('game/tl/spanish/a.rpy:9 Close text tag \'{/}\' does not match. (in "no {i}coquetea{/}.")'),
      rp.clave_lint('game/tl/spanish/a.rpy:9 Close text tag \'{/}\' does not match. (in "not {i}flirt{/}.")'))
 
+# --- las 16 a revisar del juego 2 rehecho con gemma4
+e = traducir_e(["you think a little bit on your shared history."],
+               lambda t, s: "piensas un poco en vuestra historia compartida.")
+caso("«vuestra» se repara a «su»", e[0]["traduccion"], "piensas un poco en su historia compartida.")
+caso("abreviatura: el ¿ va al inicio de la frase",
+     nucleo._abrir_preguntas("Y por qué, Sr. Segador?", "And why, Mr Reaper?"), "¿Y por qué, Sr. Segador?")
+caso("ícono con {size} adentro es borde",
+     marcas.separar_bordes("1. <Hey.> {font=gui/K.ttf}{size=30}o{/size}{/font}"),
+     ("1. <", "Hey.", "> {font=gui/K.ttf}{size=30}o{/size}{/font}"))
+e = traducir_e(["2. <Yo.>"], lambda t, s: "Yo.", tipo="texto")
+caso("palabra copiada del original no es primera persona", e[0]["traduccion"], "2. <Yo.>")
+e = traducir_e(["Because you liiiiike me."], lambda t, s: "Porque te ⟦0⟧gusta ⟦1⟧.")
+caso("marcas inventadas por la IA: se quitan", e[0]["traduccion"], "Porque te gusta.")
+e = traducir_e(["3. <I've already been kicked out of that one.>"],
+               lambda t, s: "Ya me echaron de ese.", tipo="texto")
+caso("largo: el borde '3. <…>' no cuenta", e[0]["traduccion"], "3. <Ya me echaron de ese.>")
+
+G_REAPER = dict(GLOSARIO, terminos={"Grim Reaper": "Grim Reaper", "reaper": "segador"})
+ent = [{"archivo": "a", "linea": 0, "id": "0", "tipo": "dialogo", "traduccion": None,
+        "original": "Why did you pick it, Mr Reaper?"}]
+nucleo.traducir({"entradas": ent}, G_REAPER, Memoria(),
+                IAFalsa(lambda t, s: "¿Por qué lo elegiste, Sr. Reaper?"))
+caso("término que la IA dejó en inglés: se pone el fijo", ent[0]["traduccion"],
+     "¿Por qué lo elegiste, Sr. Segador?")
+caso("término dentro de un nombre más largo: no se toca",
+     gl.poner_termino(G_REAPER, "reaper", "segador", "Hola, Grim Reaper."), "Hola, Grim Reaper.")
+PARRAFO = "'Sent here? Why?' there's genuine confusion in their voice. They don't sound scared, just... confused."
+TROZOS = {"'Sent here?": "'¿Enviado aquí?",
+          "Why?' there's genuine confusion in their voice.": "¿Por qué?' hay una confusión genuina en su voz.",
+          "They don't sound scared, just... confused.": "No suena asustade, solo... confundide."}
+e = traducir_e([PARRAFO], lambda t, s: TROZOS.get(t, "¿Aquí? ¿Por qué?"))
+caso("párrafo traducido a medias: oración por oración", e[0]["traduccion"],
+     "'¿Enviado aquí? ¿Por qué?' hay una confusión genuina en su voz. No suena asustade, solo... confundide.")
+
 # --- espacio por dentro de una etiqueta de estilo
 caso("espacio antes de {/i}: se quita",
      nucleo._espacios_codigo("un {i}diez {/i}!?", "a solid {i}ten{/i}!?"), "un {i}diez{/i}!?")
@@ -449,15 +480,6 @@ nucleo.traducir({"entradas": ya}, g_t, Memoria(),
 caso("términos: lo que ya lo cumple se queda", ya[0]["traduccion"], "Fuimos al Archivo de Almas hoy, 1.")
 caso("términos: lo que no lo cumple se retraduce", ya[1]["traduccion"],
      "Fuimos al Archivo de Almas hoy, 2.")
-viejo = [{"archivo": "a", "linea": 0, "id": "0", "tipo": "dialogo", "original": o_t,
-          "traduccion": "Fuimos al Archivo de Almas hoy, 1.",
-          "firma": gl.firma_entrada_v1(g_t, o_t, None)}]
-nucleo.traducir({"entradas": viejo}, g_t, Memoria(), IAFalsa(lambda t, s: "OTRA"))
-caso("términos: la huella vieja no cuenta los términos automáticos",
-     gl.firma_entrada_v1(g_t, o_t, None), gl.firma_entrada_v1(g_t2, o_t, None))
-caso("términos: huella vieja con el mismo glosario sigue al día",
-     (viejo[0]["traduccion"], viejo[0]["firma"]),
-     ("Fuimos al Archivo de Almas hoy, 1.", gl.firma_entrada(g_t, o_t, None)))
 
 print("\n%d fallos" % len(fallos) if fallos else "\nTodo OK")
 sys.exit(1 if fallos else 0)

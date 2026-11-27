@@ -149,16 +149,18 @@ def _carpeta_propuestas(json_img):
 
 
 def _fuentes_juego(archivos, json_img):
-    """Copia las fuentes del juego a <propuestas>/_fuentes para poder abrirlas."""
+    """Copia las fuentes del juego a _traductor/_fuentes para poder abrirlas (la misma
+    carpeta que usa la medida de botones). Una fuente ya copiada no se vuelve a escribir."""
     import io as _io
-    dir_f = os.path.join(_carpeta_propuestas(json_img), "_fuentes")
+    dir_f = os.path.join(os.path.dirname(os.path.abspath(json_img)), "_fuentes")
     os.makedirs(dir_f, exist_ok=True)
     fuentes = []
     for r, leer in archivos.items():
         if r.lower().endswith((".ttf", ".otf")):
             destino = os.path.join(dir_f, os.path.basename(r))
-            with _io.open(destino, "wb") as f:
-                f.write(leer())
+            if not os.path.exists(destino):
+                with _io.open(destino, "wb") as f:
+                    f.write(leer())
             fuentes.append(destino)
     return fuentes
 
@@ -186,7 +188,6 @@ def cmd_imagenes_detectar(a):
 
 
 def cmd_imagenes_generar(a):
-    import io as _io
     from traductor import imagenes
     from PIL import Image
     datos = formato.cargar(a.json)
@@ -198,6 +199,19 @@ def cmd_imagenes_generar(a):
         print("El juego no trae fuentes: no se pueden generar imágenes (se quedan las originales).")
         return 1
     hechas, filas = 0, []
+    # Lo ya generado en otra corrida: si no cambió nada (traducción, imágenes originales,
+    # fuentes ni el código que dibuja), se reutiliza en vez de volver a dibujarlo.
+    import hashlib
+    j_hechas = os.path.join(carpeta, "_hechas.json")
+    try:
+        with open(j_hechas, encoding="utf-8") as f:
+            previas = json.load(f)
+    except (OSError, ValueError):
+        previas = {}
+    with open(imagenes.__file__, "rb") as f:
+        codigo = hashlib.sha1(f.read()).hexdigest()
+    sello_fuentes = [(os.path.basename(f), os.path.getsize(f)) for f in sorted(fuentes)]
+    registro = {}
     for e in datos["entradas"]:
         if e.get("traduccion") is None:
             print("SIN TRADUCIR (se queda la original):", e["archivo"], e.get("revisar", ""))
@@ -205,24 +219,51 @@ def cmd_imagenes_generar(a):
         if e["traduccion"].strip().lower() == e["original"].strip().lower():
             print("IGUAL EN ESPAÑOL (se usa la original):", e["archivo"], "'%s'" % e["original"])
             continue
+        h = hashlib.sha1(json.dumps([codigo, sello_fuentes, e["traduccion"], e["lineas_original"],
+                                     e["estados"]], ensure_ascii=False).encode("utf-8"))
+        for r in e["estados"]:
+            h.update(archivos[r]() if r in archivos else b"")
+        clave = h.hexdigest()
+        previa = previas.get(e["archivo"])
+        if previa and previa.get("clave") == clave and (
+                previa["ok"] is False or all(os.path.exists(os.path.join(carpeta, r))
+                                             for r in e["estados"])):
+            registro[e["archivo"]] = previa
+            print(previa["linea"] + " (ya hecha)")
+            if previa["ok"]:
+                hechas += 1
+                for r in e["estados"]:
+                    with open(os.path.join(carpeta, r), "rb") as f:
+                        filas.append((imagenes.abrir(archivos[r]()), imagenes.abrir(f.read())))
+            continue
         # Solo fuentes que tengan todas las letras de la traducción (si no, saldría un cuadrito).
         letras = "".join(sorted(set(e["traduccion"]) - set(" \t")))
         utiles = [f for f in fuentes if renpy.letras_faltantes(open(f, "rb").read(), letras) == ""]
         if not utiles:
-            print("NO SE GENERA (se queda la original): %s: ninguna fuente del juego tiene "
-                  "todas las letras de '%s'" % (e["archivo"], e["traduccion"]))
+            linea = ("NO SE GENERA (se queda la original): %s: ninguna fuente del juego tiene "
+                     "todas las letras de '%s'" % (e["archivo"], e["traduccion"]))
+            print(linea)
+            registro[e["archivo"]] = {"clave": clave, "ok": False, "linea": linea}
             continue
         origs = {r: imagenes.abrir(archivos[r]()) for r in e["estados"]}
         nuevas, info = imagenes.generar_grupo(origs, e["traduccion"], e["lineas_original"], utiles)
         if nuevas is None:
-            print("NO SE GENERA (se queda la original): %s: %s" % (e["archivo"], info))
+            linea = "NO SE GENERA (se queda la original): %s: %s" % (e["archivo"], info)
+            print(linea)
+            registro[e["archivo"]] = {"clave": clave, "ok": False, "linea": linea}
             continue
         for r, arr in nuevas.items():
             imagenes.guardar(arr, os.path.join(carpeta, r))
             filas.append((origs[r], arr))
         hechas += 1
-        print("OK %s: '%s' -> '%s' (%s, tamaño %d->%d)" % (
-            e["archivo"], e["original"], e["traduccion"], info["fuente"], info["tam_original"], info["tam_final"]))
+        linea = "OK %s: '%s' -> '%s' (%s, tamaño %d->%d)" % (
+            e["archivo"], e["original"], e["traduccion"], info["fuente"], info["tam_original"],
+            info["tam_final"])
+        print(linea)
+        registro[e["archivo"]] = {"clave": clave, "ok": True, "linea": linea}
+    os.makedirs(carpeta, exist_ok=True)
+    with open(j_hechas, "w", encoding="utf-8") as f:
+        json.dump(registro, f, ensure_ascii=False, indent=1)
     if filas:
         W = max(o.shape[1] for o, _ in filas) * 2 + 20
         H = sum(o.shape[0] for o, _ in filas) + 6 * len(filas)
@@ -262,7 +303,6 @@ def cmd_imagenes_aplicar(a):
         return limites.get(rel, (None, None))
 
     for raiz, dirs, nombres in os.walk(carpeta):
-        dirs[:] = [d for d in dirs if d != "_fuentes"]
         for n in nombres:
             if not n.lower().endswith(imagenes.EXTENSIONES) or n.startswith("_"):
                 continue

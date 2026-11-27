@@ -135,8 +135,9 @@ class _Juego:
         if leer is not None:
             os.makedirs(self.carpeta, exist_ok=True)
             destino = os.path.join(self.carpeta, os.path.basename(ruta))
-            with io.open(destino, "wb") as f:
-                f.write(leer())
+            if not os.path.exists(destino):   # ya copiada en otra corrida
+                with io.open(destino, "wb") as f:
+                    f.write(leer())
         else:   # fuentes que trae el motor (DejaVuSans.ttf)
             motor = os.path.join(self.juego, "renpy", "common", os.path.basename(ruta))
             destino = motor if os.path.exists(motor) else None

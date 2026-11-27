@@ -85,7 +85,8 @@ ollama pull gemma4:e4b-it-qat
 `unrpyc` solo hace falta para juegos que no traen sus scripts `.rpy`.
 
 **Más velocidad (opcional):** para que Ollama traduzca 2 lotes a la vez (~1,9× más rápido;
-usa ~0,5 GB más de VRAM), en PowerShell:
+usa ~0,5 GB más de VRAM; la herramienta manda tantos lotes a la vez como diga esta
+variable), en PowerShell:
 
 ```
 [Environment]::SetEnvironmentVariable('OLLAMA_NUM_PARALLEL','2','User')
